@@ -168,7 +168,7 @@ async function tabsFor(c) {
   const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
   const tabs = [{ href: '/', label: 'Home' }];
   if (calendar.calendarStatus().connected) tabs.push({ href: '/sessions', label: 'Sessions' });
-  if (lvl.evolution) tabs.push({ href: '/year', label: 'My Year' });
+  if (lvl.evolution && !R.yearEnded(c, R.today())) tabs.push({ href: '/year', label: 'My Year' });
   const { rows: [d] } = await db.q('SELECT COUNT(*)::int AS n FROM documents WHERE client_id=$1', [c.id]);
   if (d.n) tabs.push({ href: '/documents', label: 'My Documents' });
   tabs.push({ href: '/refer', label: 'Refer a Friend' });
@@ -199,13 +199,15 @@ router.get('/', requireClient, async (req, res, next) => {
       const ended = c.end_date && t > c.end_date;
       const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
       if (c.payment_status === 'paused') body += `<div class="flash warn">${blockMessage('paused', c)}</div>`;
-      body += `<section class="card lux status">
+      // About 30 days after her year ends, the year card goes away and she is treated as a past client.
+      const showCard = !ended || R.daysBetween(c.end_date, t) <= R.AFTER_SERVICE_DAYS;
+      if (showCard) body += `<section class="card lux status">
         <p class="eyebrow">${esc(lvl.title)}</p>
         <h2>${ended ? 'Your Evolution year is complete' : 'Your Evolution year'}</h2>
         <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
         ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
-      </section>
-      <div class="actions">${hueBtn(c)}${c.show_voxer === false ? '' : voxerBtn()}</div>`;
+      </section>`;
+      body += `<div class="actions">${hueBtn(c)}${R.voxerOpen(c, t) ? voxerBtn() : ''}</div>`;
     }
     const set = await referrals.getSettings();
     const t = R.today();
@@ -237,7 +239,7 @@ router.get('/year', requireClient, async (req, res, next) => {
   try {
     const c = req.member;
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
-    if (!lvl.evolution) return res.redirect('/');
+    if (!lvl.evolution || R.yearEnded(c, R.today())) return res.redirect('/');
     const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
     const used = await usage.usedFor(c);
     const list = R.allowances(c.level, used);
