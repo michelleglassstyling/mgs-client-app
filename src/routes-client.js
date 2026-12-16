@@ -36,7 +36,7 @@ function blockMessage(reason, client, item) {
 }
 
 function requireClient(req, res, next) {
-  if (req.client) return next();
+  if (req.member) return next();
   if (req.isAdmin) return res.redirect('/admin');
   return res.redirect('/signin');
 }
@@ -107,7 +107,7 @@ function requestStatus(r) {
 
 router.get('/', requireClient, async (req, res, next) => {
   try {
-    const c = req.client;
+    const c = req.member;
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
     const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
     let body = `<h1>Hello, ${esc(first(c.name))}</h1>`;
@@ -165,12 +165,12 @@ router.get('/', requireClient, async (req, res, next) => {
 
 // ---------- mini shop ----------
 async function lockedPage(req, res, item, reason) {
-  return res.send(layout({ title: R.ITEM[item].short, user: req, body: `<a class="back" href="/">Back</a><section class="card lux center"><h1>${esc(R.ITEM[item].short)} request</h1><p>${blockMessage(reason, req.client, item)}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
+  return res.send(layout({ title: R.ITEM[item].short, user: req, body: `<a class="back" href="/">Back</a><section class="card lux center"><h1>${esc(R.ITEM[item].short)} request</h1><p>${blockMessage(reason, req.member, item)}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
 }
 
 router.get('/mini-shop', requireClient, async (req, res, next) => {
   try {
-    const c = req.client;
+    const c = req.member;
     const used = await db.usedByItem(c.id);
     const block = R.requestBlock(c, 'mini_shop', used);
     if (block) return lockedPage(req, res, 'mini_shop', block);
@@ -193,7 +193,7 @@ router.get('/mini-shop', requireClient, async (req, res, next) => {
 router.post('/mini-shop', requireClient, async (req, res, next) => {
   const conn = await db.pool.connect();
   try {
-    const c = req.client;
+    const c = req.member;
     const details = { what: req.body.what, gap: req.body.gap, budget: req.body.budget, timing: req.body.timing, avoid: req.body.avoid };
     await conn.query('BEGIN');
     const { rows: [locked] } = await conn.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [c.id]);
@@ -226,7 +226,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
 // ---------- occasion styling ----------
 router.get('/occasion', requireClient, async (req, res, next) => {
   try {
-    const c = req.client;
+    const c = req.member;
     const used = await db.usedByItem(c.id);
     const block = R.requestBlock(c, 'occasion', used);
     if (block) return lockedPage(req, res, 'occasion', block);
@@ -272,7 +272,7 @@ router.get('/occasion', requireClient, async (req, res, next) => {
 router.post('/occasion', requireClient, async (req, res, next) => {
   const conn = await db.pool.connect();
   try {
-    const c = req.client;
+    const c = req.member;
     const { type, date, about, notes } = req.body;
     const check = R.occasionCheck(type, date);
     if (!check.ok) {

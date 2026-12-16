@@ -10,7 +10,7 @@ const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('ho
 
 router.use((req, res, next) => {
   if (req.isAdmin) return next();
-  if (req.client) return res.redirect('/');
+  if (req.member) return res.redirect('/');
   return res.redirect('/signin');
 });
 
