@@ -11,7 +11,7 @@ const { notifyMichelle } = require('./email');
 
 const router = express.Router();
 const voxer = () => process.env.VOXER_URL || 'https://web.voxer.com';
-const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+const { baseUrl } = require('./url');
 const first = (name) => String(name || '').trim().split(/\s+/)[0];
 
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
@@ -371,7 +371,8 @@ async function nextStepsHtml(c) {
   }
   let bottom = '';
   if (steps.more) {
-    const { rows } = await db.q("SELECT * FROM offers WHERE active AND COALESCE(url,'') <> '' ORDER BY position, id");
+    const { rows: all } = await db.q("SELECT * FROM offers WHERE active AND COALESCE(url,'') <> '' ORDER BY position, id");
+    const rows = R.orderOffers(all, R.afterServiceOrder(c, R.today()));
     if (rows.length) {
       bottom = sec('More ways to work with me') + rows.map((o) => `<div class="card offer"><h3>${esc(o.name)}</h3>${o.description ? `<p>${esc(o.description)}</p>` : ''}
         <p><a class="btn ghost sm" href="${esc(o.url)}" target="_blank" rel="noopener">Learn more about ${esc(o.name)}</a></p></div>`).join('');
@@ -385,7 +386,8 @@ async function journeyHtml(c) {
   const past = calendar.calendarStatus().connected ? calendar.pastSessionsFor(c.email) : [];
   const upcoming = calendar.calendarStatus().connected ? calendar.sessionsFor(c.email) : [];
   const { rows } = await db.q("SELECT 1 FROM documents WHERE client_id=$1 AND title ~* 'bible' LIMIT 1", [c.id]);
-  const steps = R.transformationJourney(past, upcoming, rows.length > 0);
+  const finished = R.isGraduate(c, R.today()) && !upcoming.length;
+  const steps = R.transformationJourney(past, upcoming, rows.length > 0, finished);
   return `<ol class="journey">${steps.map((x) => `<li class="${x.state}"><span class="mark" aria-hidden="true">${x.state === 'done' ? '&#10003;' : ''}</span>
     <span>${esc(x.label)}${x.state === 'booked' ? `<span class="when">${esc(sessionWhen(x.when).replace(/ at .*/, ''))}</span>` : ''}${x.state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`).join('')}</ol>`;
 }
