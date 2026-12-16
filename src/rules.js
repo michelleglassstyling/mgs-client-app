@@ -173,9 +173,13 @@ const SESSION_TYPES = [
 ];
 
 // A Transformation client graduates on the day of her wardrobe appointment (from Michelle's calendar,
-// past or booked). Voxer stays open for three weeks after it. With no wardrobe appointment on the
-// calendar, the app treats day 90 after her start as the wardrobe day so nothing stays open forever.
-const VOXER_AFTER_WARDROBE_DAYS = 21;
+// past or booked). With no wardrobe appointment on the calendar, day 90 after her start stands in.
+// Voxer stays open until two weeks after her Style Bible goes into My Documents. If no Style Bible
+// is added, Voxer closes five weeks after the wardrobe day. Voxer never runs past 60 days after the
+// wardrobe day, so a Style Bible added for a past client does not reopen it.
+const VOXER_AFTER_BIBLE_DAYS = 14;
+const VOXER_NO_BIBLE_DAYS = 35;
+const VOXER_MAX_DAYS = 60;
 const WARDROBE_FALLBACK_DAYS = 90;
 function wardrobeOn(client, sessions = [], tz = 'America/New_York') {
   if (!client.start_date) return null;
@@ -188,7 +192,13 @@ const isTransformation = (client) => Boolean(LEVELS[client.level]) && !LEVELS[cl
 const graduateOn = (client) => (!isTransformation(client) || !client.start_date ? null
   : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
 const isGraduate = (client, onDate) => { const g = graduateOn(client); return Boolean(g) && onDate >= g; };
-const voxerUntil = (client) => { const g = graduateOn(client); return g ? addDays(g, VOXER_AFTER_WARDROBE_DAYS) : null; };
+function voxerUntil(client) {
+  const g = graduateOn(client);
+  if (!g) return null;
+  const max = addDays(g, VOXER_MAX_DAYS);
+  const until = client.bible_on ? addDays(client.bible_on, VOXER_AFTER_BIBLE_DAYS) : addDays(g, VOXER_NO_BIBLE_DAYS);
+  return until < max ? until : max;
+}
 const voxerOpen = (client, onDate) => { const u = voxerUntil(client); return !u || onDate <= u; };
 
 // When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
@@ -303,6 +313,17 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
   return graduated ? { kind: 'graduate', ...open } : null;
 }
 
+// ---------- picks to review ----------
+// Once Michelle marks picks ready, the client has 24 hours to mark each piece in Hue & Stripe.
+const PICKS_HOURS = 24;
+const REVIEW_PICKS_KINDS = ['Seasonal shop', 'The Update', 'Shopping day'];
+function requestLabel(r) {
+  if (r.kind === 'mini_shop') return 'Mini shop';
+  if (r.kind === 'review_picks') return (r.details && r.details.label) || 'Shopping';
+  return 'Occasion Styling';
+}
+const picksDeadline = (readyAt) => (readyAt ? new Date(new Date(readyAt).getTime() + PICKS_HOURS * 3600 * 1000) : null);
+
 // ---------- after-session offer ----------
 // The newest ended session that matches the offer's title words (comma separated; empty means
 // any session), and the last day the offer is good for. Null when nothing qualifies.
@@ -351,7 +372,8 @@ module.exports = {
   nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
   openSeason, seasonalNudge,
-  wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_WARDROBE_DAYS, WARDROBE_FALLBACK_DAYS,
+  wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_BIBLE_DAYS, VOXER_NO_BIBLE_DAYS, WARDROBE_FALLBACK_DAYS,
+  picksDeadline, PICKS_HOURS, REVIEW_PICKS_KINDS, requestLabel,
   SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
   addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,

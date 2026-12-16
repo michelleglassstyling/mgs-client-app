@@ -96,10 +96,12 @@ test('next steps: renew near the end of an Evolution year, Evolution and more of
   assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-02-05')), { evolution: false, more: false }, 'before her wardrobe day');
   assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-02-12')), { evolution: false, more: true }, 'graduated, no Style Bible yet');
   assert.deepStrictEqual(pick(R.nextSteps({ ...tr, bible_on: '2027-02-20' }, '2027-02-20')), { evolution: true, more: true }, 'Style Bible added');
-  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-03-04')), { evolution: true, more: true }, 'Voxer weeks are over');
+  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-03-04')), { evolution: false, more: true }, 'no Bible, Voxer still open');
+  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-03-18')), { evolution: true, more: true }, 'no Bible, Voxer weeks are over');
   assert.deepStrictEqual(pick(R.nextSteps({ ...tr, bible_on: '2027-02-20', show_evolution: false }, '2027-03-04')), { evolution: false, more: true }, 'switched off');
   assert.strictEqual(R.nextSteps({ ...evo, show_evolution: false }, '2027-01-15').renew, false, 'no renewal when switched off');
-  assert.strictEqual(R.nextSteps(tr, '2027-02-12').voxerUntil, '2027-03-03');
+  assert.strictEqual(R.nextSteps(tr, '2027-02-12').voxerUntil, '2027-03-17');
+  assert.strictEqual(R.nextSteps({ ...tr, bible_on: '2027-02-20' }, '2027-02-20').voxerUntil, '2027-03-06');
 });
 
 test('wardrobe day drives graduation and Voxer', () => {
@@ -108,9 +110,12 @@ test('wardrobe day drives graduation and Voxer', () => {
   const c = { level: 'transformation', start_date: '2027-01-01' };
   assert.strictEqual(R.wardrobeOn(c, [at('2026-12-01T15:00:00Z', 'Wardrobe - Old'), at('2027-02-10T15:00:00Z', 'Wardrobe Appointment - Sam'), at('2027-02-01T15:00:00Z', 'Closet session')]), '2027-02-10');
   assert.strictEqual(R.wardrobeOn(c, []), null);
-  assert.strictEqual(R.voxerUntil({ ...c, wardrobe_on: '2027-02-10' }), '2027-03-03');
-  assert.strictEqual(R.voxerOpen({ ...c, wardrobe_on: '2027-02-10' }, '2027-03-03'), true);
-  assert.strictEqual(R.voxerOpen({ ...c, wardrobe_on: '2027-02-10' }, '2027-03-04'), false);
+  const w = { ...c, wardrobe_on: '2027-02-10' };
+  assert.strictEqual(R.voxerUntil(w), '2027-03-17', 'no Style Bible yet: five weeks after the wardrobe day');
+  assert.strictEqual(R.voxerUntil({ ...w, bible_on: '2027-02-24' }), '2027-03-10', 'two weeks after the Style Bible');
+  assert.strictEqual(R.voxerUntil({ ...w, bible_on: '2028-01-05' }), '2027-04-11', 'a Bible added much later does not reopen Voxer');
+  assert.strictEqual(R.voxerOpen({ ...w, bible_on: '2027-02-24' }, '2027-03-10'), true);
+  assert.strictEqual(R.voxerOpen({ ...w, bible_on: '2027-02-24' }, '2027-03-11'), false);
   assert.strictEqual(R.isGraduate(c, '2027-03-31'), false, 'no wardrobe on the calendar: 90 days');
   assert.strictEqual(R.isGraduate(c, '2027-04-01'), true);
   assert.strictEqual(R.voxerUntil({ level: 'evolution_sd', start_date: '2027-01-01' }), null);

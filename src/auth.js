@@ -117,4 +117,7 @@ async function useToken(token) {
   return rows[0] ? rows[0].email : null;
 }
 
-module.exports = { loadUser, setSession, clearSession, setView, clearView, sendSignInLink, useToken, isAdminEmail };
+// A private address for Michelle's to-do calendar feed. Changing SESSION_SECRET changes it.
+const feedToken = () => sign('calendar-feed').slice(0, 40);
+
+module.exports = { feedToken, loadUser, setSession, clearSession, setView, clearView, sendSignInLink, useToken, isAdminEmail };

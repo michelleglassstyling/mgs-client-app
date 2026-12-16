@@ -180,3 +180,14 @@ label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(
 .review ul.prompts li { margin: .35rem 0; font-style: italic; }
 label.full.check { flex-direction: row; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
 label.full.check .small { flex-basis: 100%; }
+
+/* to-do list check-offs */
+button.tick { display: inline-flex; align-items: center; gap: .5rem; background: none; border: 0; padding: .3rem 0; font: inherit; color: #3B2B20; cursor: pointer; }
+button.tick .box { width: 1.15rem; height: 1.15rem; border: 1.5px solid #8C6D16; background: #fff; display: inline-block; }
+button.tick:hover .box, button.tick:focus-visible .box { background: #D4AF37; }
+table.todo td.act { white-space: nowrap; text-align: right; }
+table.todo td.act form { display: inline-block; }
+.picks-form label { display: flex; flex-direction: column; }
+/* picks countdown */
+.picks .countdown { margin: 0 0 .6rem; }
+.picks .countdown .big { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: #8C6D16; margin-right: .3rem; }

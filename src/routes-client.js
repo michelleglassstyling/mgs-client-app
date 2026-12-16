@@ -6,7 +6,7 @@ const calendar = require('./calendar');
 const usage = require('./usage');
 const referrals = require('./referrals');
 const seasonal = require('./seasonal');
-const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
+const { sendSignInLink, useToken, setSession, clearSession, feedToken } = require('./auth');
 const { notifyMichelle } = require('./email');
 
 const router = express.Router();
@@ -20,7 +20,7 @@ function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
 // After her wardrobe appointment, a Transformation client sees how long Voxer stays open.
 function voxerLine(c) {
   const until = R.voxerUntil(c);
-  if (!until || !R.isGraduate(c, R.today()) || !R.voxerOpen(c, R.today()) || R.nextSteps(c, R.today()).evolution) return '';
+  if (!c.bible_on || !until || !R.isGraduate(c, R.today()) || !R.voxerOpen(c, R.today()) || R.nextSteps(c, R.today()).evolution) return '';
   return `<p class="small center">Voxer is open for you through ${esc(R.pretty(until))}.</p>`;
 }
 async function libraryLine() {
@@ -61,6 +61,41 @@ async function requireClient(req, res, next) {
   if (req.isAdmin) return res.redirect('/admin');
   return res.redirect('/signin');
 }
+
+// ---------- Michelle's private to-do calendar ----------
+// A calendar feed she adds to Google Calendar once ("From URL"). The long private address is the key.
+const icsText = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/[,;]/g, (m) => `\\${m}`).replace(/\r?\n/g, '\\n');
+const icsDay = (d) => String(d).replace(/-/g, '');
+const icsTime = (d) => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+router.get('/feed/:token.ics', async (req, res, next) => {
+  try {
+    const crypto = require('crypto');
+    const want = Buffer.from(feedToken());
+    const got = Buffer.from(String(req.params.token));
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return res.status(404).send('Not found');
+    const { rows } = await db.q("SELECT r.*, c.name FROM requests r JOIN clients c ON c.id=r.client_id WHERE r.status <> 'done'");
+    const stamp = icsTime(new Date());
+    const ev = [];
+    for (const r of rows) {
+      const who = first(r.name) + ' ' + (String(r.name).trim().split(/\s+/).slice(1).join(' ').charAt(0) || '');
+      if (r.status === 'picks_ready' && r.picks_ready_at) {
+        const end = R.picksDeadline(r.picks_ready_at);
+        ev.push(['DTSTART:' + icsTime(end), 'DTEND:' + icsTime(new Date(end.getTime() + 15 * 60000)), `SUMMARY:${icsText(`${who.trim()}: ${R.requestLabel(r)} picks deadline`)}`, `UID:mgs-picks-${r.id}@mgs-client-app`]);
+      } else if (r.kind === 'mini_shop' && r.due_on) {
+        const d = r.due_on instanceof Date ? r.due_on.toISOString().slice(0, 10) : String(r.due_on);
+        ev.push(['DTSTART;VALUE=DATE:' + icsDay(d), 'DTEND;VALUE=DATE:' + icsDay(R.addDays(d, 1)), `SUMMARY:${icsText(`${who.trim()}: mini shop picks due`)}`, `UID:mgs-mini-${r.id}@mgs-client-app`]);
+      } else if (r.kind === 'occasion' && r.details && R.isValidDate(r.details.date)) {
+        const label = `Occasion Styling, ${String((R.OCCASION_TYPES[r.details.type] || {}).label || '').replace(/^An? /, '')}`;
+        ev.push(['DTSTART;VALUE=DATE:' + icsDay(r.details.date), 'DTEND;VALUE=DATE:' + icsDay(R.addDays(r.details.date, 1)), `SUMMARY:${icsText(`${who.trim()}: ${label}`)}`, `UID:mgs-occasion-${r.id}@mgs-client-app`]);
+      }
+    }
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Michelle Glass Styling//Client App//EN', 'X-WR-CALNAME:MGS client to-dos', 'CALSCALE:GREGORIAN',
+      ...ev.flatMap((e) => ['BEGIN:VEVENT', 'DTSTAMP:' + stamp, ...e, 'TRANSP:TRANSPARENT', 'END:VEVENT']), 'END:VCALENDAR'];
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(lines.join('\r\n') + '\r\n');
+  } catch (err) { next(err); }
+});
 
 // ---------- sign in ----------
 router.get('/signin', (req, res) => {
@@ -117,6 +152,7 @@ router.post('/signout', (req, res) => {
 
 // ---------- home ----------
 function requestStatus(r) {
+  if (r.kind === 'review_picks') return r.status === 'done' ? 'Ordered.' : 'Your picks are ready in Hue &amp; Stripe.';
   if (r.kind === 'mini_shop') {
     if (r.status === 'submitted') return `I am pulling your picks. They will be in your Hue &amp; Stripe closet by ${esc(R.prettyShort(r.due_on))}.`;
     if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please mark each one "order this" or "pass" within 24 hours.';
@@ -154,7 +190,7 @@ router.get('/', requireClient, async (req, res, next) => {
   try {
     const c = req.member;
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
-    let body = '';
+    let body = await picksHtml(c);
     if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
         <div class="actions">${hueBtn(c)}${R.voxerOpen(c, R.today()) ? voxerBtn() : ''}</div>${voxerLine(c)}`;
@@ -225,7 +261,7 @@ router.get('/year', requireClient, async (req, res, next) => {
     </div>`;
     if (reqs.length) {
       body += sec('Your recent requests');
-      body += reqs.map((r) => `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${esc(R.prettyShort(String(r.created_at.toISOString()).slice(0, 10)))}</span></div><p>${requestStatus(r)}</p></div>`).join('');
+      body += reqs.map((r) => `<div class="card req"><div class="prow"><strong>${esc(R.requestLabel(r))}</strong><span class="small">${esc(R.prettyShort(String(r.created_at.toISOString()).slice(0, 10)))}</span></div><p>${requestStatus(r)}</p></div>`).join('');
     }
     await clientPage(req, res, '/year', 'My Year', body);
   } catch (err) { next(err); }
@@ -352,6 +388,25 @@ async function journeyHtml(c) {
   const steps = R.transformationJourney(past, upcoming, rows.length > 0);
   return `<ol class="journey">${steps.map((x) => `<li class="${x.state}"><span class="mark" aria-hidden="true">${x.state === 'done' ? '&#10003;' : ''}</span>
     <span>${esc(x.label)}${x.state === 'booked' ? `<span class="when">${esc(sessionWhen(x.when).replace(/ at .*/, ''))}</span>` : ''}${x.state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`).join('')}</ol>`;
+}
+
+// ---------- picks to review, with a 24-hour countdown ----------
+async function picksHtml(c) {
+  const { rows } = await db.q("SELECT * FROM requests WHERE client_id=$1 AND status='picks_ready' AND picks_ready_at > now() - interval '3 days' ORDER BY picks_ready_at", [c.id]);
+  return rows.map((r) => {
+    const end = R.picksDeadline(r.picks_ready_at);
+    const label = R.requestLabel(r);
+    const what = label === 'The Update' ? 'Update' : label.toLowerCase();
+    const open = end > new Date();
+    const tz = process.env.APP_TIMEZONE || 'America/New_York';
+    const by = end.toLocaleString('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+    return `<section class="card lux picks"><p class="eyebrow">Ready for you</p><h2>Your ${esc(what)} picks are ready</h2>
+      ${open ? `<p class="countdown" data-end="${end.toISOString()}"><span class="big">24 hours</span> left to choose</p>
+      <p>Please open your Hue &amp; Stripe closet and mark each piece "order this" or "pass" by ${esc(by)}. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get.</p>
+      <div class="actions">${hueBtn(c, 'Review my picks')}</div>`
+      : `<p>Your 24 hours to choose are up. I'm placing your order with the pieces you marked "order this." Anything that doesn't work for you once it arrives, you mail back yourself.</p>`}
+    </section>`;
+  }).join('') + (rows.length ? `<script>(function(){function t(){document.querySelectorAll('.countdown[data-end]').forEach(function(el){var ms=new Date(el.dataset.end)-Date.now();var b=el.querySelector('.big');if(ms<=0){b.textContent='Time is up';el.lastChild.textContent='';return;}var h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000);b.textContent=(h?h+(h===1?' hour ':' hours '):'')+m+(m===1?' minute':' minutes');});}t();setInterval(t,30000);})();</script>` : '');
 }
 
 // ---------- documents ----------

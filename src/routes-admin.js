@@ -3,7 +3,8 @@ const R = require('./rules');
 const db = require('./db');
 const usage = require('./usage');
 const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
-const { sendSignInLink, setView, clearView } = require('./auth');
+const { sendSignInLink, setView, clearView, feedToken } = require('./auth');
+const seasonal = require('./seasonal');
 const multer = require('multer');
 const { send } = require('./email');
 const MAX_MB = 25;
@@ -56,6 +57,56 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
   </form>`;
 }
 
+// ---------- Michelle's to-do list ----------
+// Requests from clients, Outfit Refreshes she owes, and two things the app notices on its own:
+// a Style Bible to upload after a wardrobe appointment, and an Evolution seasonal shop to book.
+// The last two disappear by themselves once the Bible is uploaded or the shop is on her calendar.
+const tick = (action, label = 'Done') => `<form method="post" action="${action}"><input type="hidden" name="from" value="list"><button class="tick" title="Check this off"><span class="box" aria-hidden="true"></span>${esc(label)}</button></form>`;
+const tzName = () => process.env.APP_TIMEZONE || 'America/New_York';
+const at = (d) => new Date(d).toLocaleString('en-US', { timeZone: tzName(), weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+async function todoHtml(clients, open, owed, t) {
+  const items = [];
+  for (const r of open) {
+    const name = R.requestLabel(r);
+    let what; let when; const acts = [];
+    if (r.status === 'picks_ready') {
+      what = `${name} picks are with her`;
+      when = `She chooses by ${at(R.picksDeadline(r.picks_ready_at))}`;
+      acts.push(tick(`/admin/requests/${r.id}/done`, 'Ordered'));
+    } else if (r.kind === 'mini_shop') {
+      what = 'Mini shop: pull her picks';
+      when = `Picks due ${R.prettyShort(r.due_on)}`;
+      acts.push(`<form method="post" action="/admin/requests/${r.id}/picks-ready"><input type="hidden" name="from" value="list"><button class="btn sm">Picks are ready</button></form>`);
+    } else {
+      what = `Occasion Styling for ${String((R.OCCASION_TYPES[(r.details || {}).type] || {}).label || '').replace(/^An? /, 'her ')}`;
+      when = `Her date is ${R.prettyShort(r.details.date)}`;
+      acts.push(tick(`/admin/requests/${r.id}/done`));
+    }
+    items.push({ sort: r.due_on || (r.details || {}).date || t, id: r.client_id, who: r.name, what, when, acts: acts.join('') });
+  }
+  for (const f of owed) {
+    items.push({ sort: f.earned_at.toISOString().slice(0, 10), id: f.referrer_id, who: f.name, what: 'Style her Outfit Refresh (8 looks)', when: `For referring ${f.friend_name || f.friend_email}`, acts: tick(`/admin/referrals/${f.id}/delivered`, 'Delivered') });
+  }
+  const set = await referrals.getSettings();
+  for (const row of clients) {
+    const m = await usage.withMilestones(row);
+    const lvl = R.LEVELS[m.level] || {};
+    if (!lvl.evolution && m.wardrobe_on && m.wardrobe_on <= t && !m.bible_on && R.daysBetween(m.wardrobe_on, t) <= 60) {
+      items.push({ sort: m.wardrobe_on, id: m.id, who: m.name, what: 'Upload her Style Bible', when: `Wardrobe appointment was ${R.prettyShort(m.wardrobe_on)}`, acts: '<span class="small">Checks itself off when you upload it</span>' });
+    }
+    if (lvl.evolution) {
+      const n = await seasonal.nudgeFor(m, set, t);
+      if (n && n.kind === 'evolution') items.push({ sort: n.end, id: m.id, who: m.name, what: `Book her ${n.season} seasonal shop`, when: `The window closes ${R.prettyShort(n.end)}`, acts: '<span class="small">Checks itself off once it is on your calendar</span>' });
+    }
+  }
+  items.sort((x, y) => String(x.sort).localeCompare(String(y.sort)));
+  let html = sec('Your to-do list');
+  if (!items.length) return `${html}<p class="small">You are all caught up.</p>`;
+  html += `<div class="tablewrap"><table class="todo"><tbody>${items.map((i) => `<tr><td><a href="/admin/clients/${i.id}">${esc(i.who)}</a></td><td>${esc(i.what)}<br><span class="small">${esc(i.when)}</span></td><td class="act">${i.acts}</td></tr>`).join('')}</tbody></table></div>`;
+  return html;
+}
+
 // ---------- client list ----------
 router.get('/', async (req, res, next) => {
   try {
@@ -71,19 +122,7 @@ router.get('/', async (req, res, next) => {
     let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a><a class="btn ghost" href="/admin/settings">Settings</a></div></div>`;
     body += flash(req.query.msg);
 
-    if (owed.length) {
-      body += sec('Outfit Refreshes to style');
-      body += `<div class="tablewrap"><table><tbody>${owed.map((f) => `<tr><td><a href="/admin/clients/${f.referrer_id}">${esc(f.name)}</a></td><td class="small">For referring ${esc(f.friend_name || f.friend_email)}, earned ${esc(R.prettyShort(f.earned_at.toISOString().slice(0, 10)))}</td></tr>`).join('')}</tbody></table></div>`;
-    }
-
-    if (open.length) {
-      body += sec('Waiting on you');
-      body += `<div class="tablewrap"><table><thead><tr><th>Client</th><th>Request</th><th>Status</th><th>Due</th></tr></thead><tbody>${open.map((r) => `
-        <tr><td><a href="/admin/clients/${r.client_id}">${esc(r.name)}</a></td>
-        <td>${r.kind === 'mini_shop' ? 'Mini shop' : `Occasion Styling: ${esc(R.OCCASION_TYPES[r.details.type]?.label || '')}`}</td>
-        <td>${r.status === 'picks_ready' ? 'Picks ready, waiting on her' : 'New'}</td>
-        <td>${r.kind === 'mini_shop' ? `Picks by ${esc(R.prettyShort(r.due_on))}` : `Date ${esc(R.prettyShort(r.details.date))}`}</td></tr>`).join('')}</tbody></table></div>`;
-    }
+    body += await todoHtml(clients, open, owed, t);
 
     body += sec('All clients');
     if (!clients.length) body += '<p>No clients yet. Add your first one to get started.</p>';
@@ -178,17 +217,22 @@ router.get('/clients/:id', async (req, res, next) => {
         <p class="small">"Give one back" undoes one use, for example when you make an exception.</p>`;
     }
 
-    body += sec('Requests');
+    body += sec('Requests and picks');
+    body += `<form method="post" action="/admin/clients/${c.id}/picks" class="actions inline picks-form">
+      <label>Her picks are ready to review<select name="label">${R.REVIEW_PICKS_KINDS.map((k) => `<option>${esc(k)}</option>`).join('')}</select></label>
+      <button class="btn sm">Send her the 24-hour countdown</button></form>
+      <p class="small">Use this when her seasonal shop, Update or shopping day picks are in Hue &amp; Stripe. She gets an email and a 24-hour countdown in her app. Mini shops have their own button below.</p>`;
     body += reqs.length ? reqs.map((r) => {
       const d = r.details || {};
       const lines = r.kind === 'mini_shop'
         ? `<p><strong>Shopping for:</strong> ${esc(d.what)}</p><p class="small">Occasion or gap: ${esc(d.gap || '-')} · Budget: ${esc(d.budget || '-')} · Timing: ${esc(d.timing || '-')} · Avoid: ${esc(d.avoid || '-')}</p><p class="small">Picks due in Hue &amp; Stripe by ${esc(R.pretty(r.due_on))}</p>`
+        : r.kind === 'review_picks' ? '<p class="small">Picks sent to her to review in Hue &amp; Stripe.</p>'
         : `<p><strong>${esc(R.OCCASION_TYPES[d.type]?.label || '')}</strong> on ${esc(R.pretty(d.date))}</p><p class="small">${esc(d.about || '')} ${d.notes ? `· ${esc(d.notes)}` : ''}</p>`;
       const buttons = [];
       if (r.kind === 'mini_shop' && r.status === 'submitted') buttons.push(`<form method="post" action="/admin/requests/${r.id}/picks-ready"><button class="btn sm">Picks are ready</button></form>`);
-      if (r.status !== 'done') buttons.push(`<form method="post" action="/admin/requests/${r.id}/done"><button class="btn sm ghost">${r.kind === 'mini_shop' ? 'Order placed' : 'Mark complete'}</button></form>`);
-      const status = r.status === 'done' ? 'Complete' : r.status === 'picks_ready' ? `Picks ready ${r.reminder_sent_at ? '(reminder sent)' : ''}` : 'New';
-      return `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${status} · sent ${esc(R.prettyShort(r.created_at.toISOString().slice(0, 10)))}</span></div>${lines}<div class="actions inline">${buttons.join('')}</div></div>`;
+      if (r.status !== 'done') buttons.push(tick(`/admin/requests/${r.id}/done`, r.status === 'picks_ready' ? 'Ordered' : 'Done').replace('<input type="hidden" name="from" value="list">', ''));
+      const status = r.status === 'done' ? 'Done' : r.status === 'picks_ready' ? `With her until ${esc(at(R.picksDeadline(r.picks_ready_at)))}${r.reminder_sent_at ? ' (reminder sent)' : ''}` : 'New';
+      return `<div class="card req"><div class="prow"><strong>${esc(R.requestLabel(r))}</strong><span class="small">${status} · ${esc(R.prettyShort(r.created_at.toISOString().slice(0, 10)))}</span></div>${lines}<div class="actions inline">${buttons.join('')}</div></div>`;
     }).join('') : '<p class="small">No requests yet.</p>';
 
     const { rows: docs } = await db.q('SELECT id, title, url, filename, created_at FROM documents WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
@@ -341,24 +385,44 @@ router.post('/usage/:id/delete', async (req, res, next) => {
 });
 
 // ---------- requests ----------
+// Where to go after a check-off: back to the to-do list when it came from there.
+const after = (req, res, id, msg) => (req.body.from === 'list'
+  ? res.redirect(`/admin?msg=${encodeURIComponent(msg)}`) : back(res, id, msg));
+
+function picksEmail(c, what) {
+  return {
+    to: c.email,
+    subject: `Your ${what} picks are ready`,
+    text: `Hi ${c.name.split(' ')[0]},\n\nYour ${what} picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nYou have 24 hours to mark each piece "order this" or "pass," and you can watch the countdown in your app. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
+  };
+}
+const picksWord = (label) => (label === 'The Update' ? 'Update' : String(label).toLowerCase());
+
 router.post('/requests/:id/picks-ready', async (req, res, next) => {
   try {
     const { rows: [r] } = await db.q("UPDATE requests SET status='picks_ready', picks_ready_at=now() WHERE id=$1 AND status='submitted' RETURNING *", [req.params.id]);
     if (!r) return res.redirect('/admin');
     const c = await db.clientById(r.client_id);
-    await send({
-      to: c.email,
-      subject: 'Your mini shop picks are ready',
-      text: `Hi ${c.name.split(' ')[0]},\n\nYour mini shop picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nPlease mark each one "order this" or "pass" within the next 24 hours, and I will place your order. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
-    });
-    back(res, r.client_id, 'She has been emailed, and she will get a reminder tomorrow unless you mark the order placed first.');
+    await send(picksEmail(c, 'mini shop'));
+    after(req, res, r.client_id, `${c.name.split(' ')[0]} has been emailed, and her 24-hour countdown has started. She gets a reminder after 20 hours.`);
+  } catch (err) { next(err); }
+});
+
+router.post('/clients/:id/picks', async (req, res, next) => {
+  try {
+    const c = await db.clientById(req.params.id);
+    if (!c) return res.redirect('/admin');
+    const label = R.REVIEW_PICKS_KINDS.includes(req.body.label) ? req.body.label : R.REVIEW_PICKS_KINDS[0];
+    await db.q("INSERT INTO requests (client_id, kind, details, status, picks_ready_at) VALUES ($1,'review_picks',$2,'picks_ready',now())", [c.id, { label }]);
+    await send(picksEmail(c, picksWord(label)));
+    back(res, c.id, `${c.name.split(' ')[0]} has been emailed, and her 24-hour countdown has started. She gets a reminder after 20 hours.`);
   } catch (err) { next(err); }
 });
 
 router.post('/requests/:id/done', async (req, res, next) => {
   try {
     const { rows: [r] } = await db.q("UPDATE requests SET status='done' WHERE id=$1 RETURNING client_id", [req.params.id]);
-    r ? back(res, r.client_id, 'Marked complete.') : res.redirect('/admin');
+    r ? after(req, res, r.client_id, 'Checked off.') : res.redirect('/admin');
   } catch (err) { next(err); }
 });
 
@@ -382,7 +446,7 @@ router.post('/referrals/:id/delivered', async (req, res, next) => {
   try {
     const { rows: [f] } = await db.q('SELECT referrer_id FROM referrals WHERE id=$1', [req.params.id]);
     await referrals.markDelivered(req.params.id);
-    res.redirect(f ? `/admin/clients/${f.referrer_id}?msg=${encodeURIComponent('Marked as delivered. She will see it in her app.')}` : '/admin');
+    f ? after(req, res, f.referrer_id, 'Outfit Refresh checked off. She will see it in her app.') : res.redirect('/admin');
   } catch (err) { next(err); }
 });
 
@@ -402,7 +466,13 @@ router.get('/settings', async (req, res, next) => {
     const field = (key, label, rows, hint) => `<label class="full">${esc(label)}${rows
       ? `<textarea name="${key}" rows="${rows}">${esc(set[key])}</textarea>`
       : `<input name="${key}" value="${esc(set[key])}" placeholder="https://">`}${hint ? `<span class="small">${esc(hint)}</span>` : ''}</label>`;
+    const feed = `${baseUrl(req)}/feed/${feedToken()}.ics`;
     res.send(page(req, 'Settings', `<a class="back" href="/admin">Back</a><h1>Settings</h1>${flash(req.query.msg)}
+      <section class="card"><h2>Your to-dos on your Google Calendar</h2>
+        <p>Add this private link to Google Calendar once, and every mini shop due date, Occasion Styling date and 24-hour pick deadline shows up there by itself.</p>
+        <p><input readonly value="${esc(feed)}" onclick="this.select()" aria-label="Your private calendar link"></p>
+        <p class="small">In Google Calendar on a computer: next to "Other calendars," click the plus sign, choose "From URL," paste this link and click "Add calendar." Google refreshes it every few hours, so a brand new request can take a little while to appear. Keep this link private, because anyone with it can see your client names and dates.</p>
+      </section>
       <form method="post" action="/admin/settings" class="grid2">
         <h2 class="full">Referral page</h2>
         <p class="full small">The words and links a friend sees when a client shares her referral link.</p>
