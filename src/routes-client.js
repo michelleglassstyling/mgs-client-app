@@ -155,7 +155,7 @@ function requestStatus(r) {
   if (r.kind === 'review_picks') return r.status === 'done' ? 'Ordered.' : 'Your picks are ready in Hue &amp; Stripe.';
   if (r.kind === 'mini_shop') {
     if (r.status === 'submitted') return `I am pulling your picks. They will be in your Hue &amp; Stripe closet by ${esc(R.prettyShort(r.due_on))}.`;
-    if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please mark each one "order this" or "pass" within 24 hours.';
+    if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please put a heart on each piece you would like me to order within 24 hours.';
     return 'Ordered. Anything that does not work for you, you mail back yourself.';
   }
   if (r.status === 'done') return 'Complete.';
@@ -402,9 +402,9 @@ async function picksHtml(c) {
     const by = end.toLocaleString('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     return `<section class="card lux picks"><p class="eyebrow">Ready for you</p><h2>Your ${esc(what)} picks are ready</h2>
       ${open ? `<p class="countdown" data-end="${end.toISOString()}"><span class="big">24 hours</span> left to choose</p>
-      <p>Please open your Hue &amp; Stripe closet and mark each piece "order this" or "pass" by ${esc(by)}. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get.</p>
+      <p>Please open your Hue &amp; Stripe closet and put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart by ${esc(by)}. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get.</p>
       <div class="actions">${hueBtn(c, 'Review my picks')}</div>`
-      : `<p>Your 24 hours to choose are up. I'm placing your order with the pieces you marked "order this." Anything that doesn't work for you once it arrives, you mail back yourself.</p>`}
+      : `<p>Your 24 hours to choose are up. I'm placing your order with the pieces you hearted. Anything that doesn't work for you once it arrives, you mail back yourself.</p>`}
     </section>`;
   }).join('') + (rows.length ? `<script>(function(){function t(){document.querySelectorAll('.countdown[data-end]').forEach(function(el){var ms=new Date(el.dataset.end)-Date.now();var b=el.querySelector('.big');if(ms<=0){b.textContent='Time is up';el.lastChild.textContent='';return;}var h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000);b.textContent=(h?h+(h===1?' hour ':' hours '):'')+m+(m===1?' minute':' minutes');});}t();setInterval(t,30000);})();</script>` : '');
 }
@@ -622,7 +622,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
     res.send(layout({ title: 'Request sent', user: req, body: `<section class="card lux center">
       <h1>Your request is in</h1>
       <p>Thank you. I will have up to 10 picks waiting in your Hue &amp; Stripe closet by <strong>${esc(R.pretty(due))}</strong>.</p>
-      <p>Once they are there, please mark each one "order this" or "pass" within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
+      <p>Once they are there, please put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
       <p>Want to talk it through? Send me a message on Voxer.</p>
       <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/year">Back to My Year</a></div></section>` }));
   } catch (err) {

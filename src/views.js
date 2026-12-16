@@ -1,5 +1,7 @@
 // Page layout and small HTML helpers. Every value from the database goes through esc().
 
+// A short fingerprint of the stylesheet, so phones and browsers fetch the new look after each update.
+const CSS_VERSION = require('crypto').createHash('md5').update(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'style.css'))).digest('hex').slice(0, 8);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const SCROLL = `<svg class="orn" viewBox="0 0 150 18" aria-hidden="true"><g fill="none" stroke="#D4AF37" stroke-width="1.1"><path d="M75 3l5 6-5 6-5-6z"/><path d="M69 9H40C30 9 25 3 30 1.5 34 .5 36 5 32 6M81 9h29c10 0 15-6 10-7.5-4-1-6 3.5-2 4.5"/><path d="M68 9c-4-5-10-5-12-1M68 9c-4 5-10 5-12 1M82 9c4-5 10-5 12-1M82 9c4 5 10 5 12 1"/><path d="M20 9h6M124 9h6"/></g><circle cx="75" cy="9" r="1.3" fill="#D4AF37"/></svg>`;
@@ -22,7 +24,7 @@ function layout({ title, body, user, admin = false, wide = false }) {
 <meta name="apple-mobile-web-app-title" content="MGS">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital@0;1&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=${CSS_VERSION}">
 </head>
 <body class="${admin ? 'admin' : ''}">
 <header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}${nav}</header>
