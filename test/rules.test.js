@@ -198,3 +198,12 @@ test('an end date on a Transformation client marks her finished once it passes',
   assert.strictEqual(R.afterServiceOrder(megan, '2026-11-30'), true, 'about 30 days after her end date');
   assert.strictEqual(R.isGraduate({ level: 'transformation', start_date: '2026-10-01' }, '2026-12-16'), false, 'no end date: waits for her wardrobe day');
 });
+
+test('an Evolution year that ended: no My Year, Voxer closed', () => {
+  const jennie = { level: 'evolution_grad', start_date: '2024-12-01', end_date: '2025-11-30' };
+  assert.strictEqual(R.yearEnded(jennie, '2025-11-30'), false);
+  assert.strictEqual(R.yearEnded(jennie, '2026-12-16'), true);
+  assert.strictEqual(R.voxerOpen(jennie, '2025-11-30'), true);
+  assert.strictEqual(R.voxerOpen(jennie, '2025-12-01'), false);
+  assert.strictEqual(R.yearEnded({ level: 'transformation', start_date: '2024-01-01', end_date: '2024-03-01' }, '2026-12-16'), false, 'Transformation has no My Year');
+});

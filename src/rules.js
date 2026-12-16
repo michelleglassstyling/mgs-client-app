@@ -205,7 +205,15 @@ function voxerUntil(client) {
   return last;
 }
 // Michelle can switch Voxer off for any client (show_voxer false), whatever the dates say.
-const voxerOpen = (client, onDate) => { if (client.show_voxer === false) return false; const u = voxerUntil(client); return !u || onDate <= u; };
+// The Evolution: Voxer closes when her year ends.
+const voxerOpen = (client, onDate) => {
+  if (client.show_voxer === false) return false;
+  const lvl = LEVELS[client.level];
+  if (lvl && lvl.evolution) return !client.end_date || onDate <= client.end_date;
+  const u = voxerUntil(client); return !u || onDate <= u;
+};
+// An Evolution year that is over: My Year goes away, and the "year is complete" card shows for 30 days.
+const yearEnded = (client, onDate) => Boolean(LEVELS[client.level] && LEVELS[client.level].evolution && client.end_date && onDate > client.end_date);
 
 // When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
 // wardrobe appointment, or the day her Evolution year ends.
@@ -395,6 +403,7 @@ function orderOffers(offers, prioritize) {
 }
 
 module.exports = {
+  yearEnded,
   serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,

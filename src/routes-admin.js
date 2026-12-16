@@ -23,7 +23,8 @@ router.use((req, res, next) => {
 
 const page = (req, title, body) => layout({ title, body, user: req, admin: true, wide: true });
 const levelName = (lvl) => { const l = R.LEVELS[lvl]; return l ? `${l.title}${l.sub ? ` (${l.sub})` : ''}` : lvl; };
-const levelOptions = (cur) => Object.keys(R.LEVELS).map((k) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(levelName(k))}</option>`).join('');
+const levelOptions = (cur) => (cur ? '' : '<option value="" selected disabled>Choose her package</option>')
+  + Object.keys(R.LEVELS).map((k) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(levelName(k))}</option>`).join('');
 
 function cleanClient(body) {
   const c = {
@@ -46,7 +47,7 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
   return `<form method="post" action="${action}" class="grid2">
     <label>Name<input name="name" required value="${esc(c.name)}"></label>
     <label>Email<input type="email" name="email" required value="${esc(c.email)}"></label>
-    <label>Level<select name="level">${levelOptions(c.level)}</select></label>
+    <label>Package<select name="level" required>${levelOptions(c.level)}</select><span class="small">Picked the wrong one? Change it here and click Save changes. Everything else stays.</span></label>
     <label>Payment status<select name="payment_status"><option value="active" ${c.payment_status !== 'paused' ? 'selected' : ''}>Active</option><option value="paused" ${c.payment_status === 'paused' ? 'selected' : ''}>Paused</option></select></label>
     <label>Start date (first payment)<input type="date" name="start_date" value="${esc(c.start_date)}"></label>
     <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">The Evolution: leave blank and the app sets it 12 months after the start date. The Transformation: optional. Once this date passes, she counts as finished (Work With Me, The Update and her next steps open).</span></label>
@@ -148,7 +149,7 @@ router.get('/clients/new', async (req, res, next) => {
   try {
     const { rows } = await db.q('SELECT id, name FROM clients ORDER BY name');
     const options = rows.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('') || ' ';
-    res.send(page(req, 'Add a client', `<a class="back" href="/admin">Back</a><h1>Add a client</h1>${clientForm({ level: 'evolution_sd', start_date: R.today() }, '/admin/clients', 'Save client', options)}`));
+    res.send(page(req, 'Add a client', `<a class="back" href="/admin">Back</a><h1>Add a client</h1>${clientForm({ start_date: R.today() }, '/admin/clients', 'Save client', options)}`));
   } catch (err) { next(err); }
 });
 
@@ -291,6 +292,11 @@ router.post('/clients/:id', async (req, res, next) => {
     const c = cleanClient(req.body);
     const other = await db.clientByEmail(c.email);
     if (other && String(other.id) !== String(req.params.id)) return back(res, req.params.id, 'Another client already uses that email.');
+    // Switching from The Evolution to The Transformation: drop the end date The Evolution filled in
+    // on its own (12 months after the start), so she is not marked finished by mistake.
+    const before = await db.clientById(req.params.id);
+    if (before && R.LEVELS[before.level] && R.LEVELS[before.level].evolution && !R.LEVELS[c.level].evolution
+      && c.start_date && c.end_date === R.addMonths(c.start_date, 12)) c.end_date = null;
     await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10 WHERE id=$11',
       [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, req.params.id]);
     back(res, req.params.id, 'Saved.');
