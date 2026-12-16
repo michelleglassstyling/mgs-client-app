@@ -32,8 +32,8 @@ A private app for Michelle's one-to-one clients. Clients sign in with an emailed
 | `ADMIN_EMAILS` | Michelle's email. Separate several with commas |
 | `APP_URL` | The app's web address, for example `https://app.michelleglassstyling.com` |
 | `VOXER_URL` | Michelle's Voxer link |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | The email account that sends sign-in links. For Google Workspace: `smtp.gmail.com`, `465`, the email address, and an app password |
-| `EMAIL_FROM` | For example `Michelle Glass Styling <michelle@michelleglassstyling.com>` |
+| `RESEND_API_KEY` | The API key from resend.com, which sends the app's emails |
+| `EMAIL_FROM` | For example `Michelle Glass Styling <hello@michelleglassstyling.com>`. The domain must be verified in Resend |
 | `NOTIFY_EMAIL` | Where new requests are sent. Defaults to the first admin email |
 | `PAYMENT_URL` | Optional. Where a paused client updates her payment method |
 | `APP_TIMEZONE` | Optional. Defaults to `America/New_York` |
@@ -41,7 +41,9 @@ A private app for Michelle's one-to-one clients. Clients sign in with an emailed
 4. Under **Settings > Networking**, generate a domain, or connect a custom one.
 5. Open the app, sign in with the admin email, and add the first client.
 
-Without the SMTP variables the app still runs, and emails are written to the Railway logs instead of being sent.
+Without `RESEND_API_KEY` the app still runs, and emails are written to the Railway logs instead of being sent.
+
+Railway blocks outgoing SMTP (for example Gmail's mail server) on its Trial and Hobby plans, which is why the app uses Resend. SMTP variables still work on Railway's Pro plan.
 
 ## Working on it
 
