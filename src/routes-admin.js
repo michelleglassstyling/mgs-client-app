@@ -5,6 +5,7 @@ const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
 const { sendSignInLink } = require('./auth');
 const { send } = require('./email');
 const calendar = require('./calendar');
+const referrals = require('./referrals');
 
 const router = express.Router();
 const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
@@ -34,7 +35,7 @@ function cleanClient(body) {
   return c;
 }
 
-function clientForm(c = {}, action, button) {
+function clientForm(c = {}, action, button, referrerOptions = '') {
   return `<form method="post" action="${action}" class="grid2">
     <label>Name<input name="name" required value="${esc(c.name)}"></label>
     <label>Email<input type="email" name="email" required value="${esc(c.email)}"></label>
@@ -44,6 +45,7 @@ function clientForm(c = {}, action, button) {
     <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">Leave blank and the app sets it 12 months after the start date.</span></label>
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
     <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
+    ${referrerOptions ? `<label class="full">Referred by<select name="referred_by"><option value="">Nobody, or I am not sure</option>${referrerOptions}</select><span class="small">If a friend's referral link sent her, the app finds it by her email. Choose a name here when she used a different email.</span></label>` : ''}
     <div class="full"><button class="btn">${esc(button)}</button></div>
   </form>`;
 }
@@ -54,12 +56,18 @@ router.get('/', async (req, res, next) => {
     const { rows: clients } = await db.q('SELECT * FROM clients ORDER BY (level = \'transformation\'), end_date NULLS LAST, name');
     const { rows: used } = await db.q('SELECT client_id, item, SUM(amount)::int AS used FROM usage GROUP BY client_id, item');
     const { rows: open } = await db.q("SELECT r.*, c.name FROM requests r JOIN clients c ON c.id=r.client_id WHERE r.status <> 'done' ORDER BY COALESCE(r.due_on, r.created_at::date)");
+    const { rows: owed } = await db.q("SELECT f.*, c.name FROM referrals f JOIN clients c ON c.id=f.referrer_id WHERE f.reward='earned' ORDER BY f.earned_at");
     const usedMap = {};
     for (const u of used) (usedMap[u.client_id] ||= {})[u.item] = u.used;
     const t = R.today();
 
-    let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a></div></div>`;
+    let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a><a class="btn ghost" href="/admin/settings">Settings</a></div></div>`;
     body += flash(req.query.msg);
+
+    if (owed.length) {
+      body += sec('Outfit Refreshes to style');
+      body += `<div class="tablewrap"><table><tbody>${owed.map((f) => `<tr><td><a href="/admin/clients/${f.referrer_id}">${esc(f.name)}</a></td><td class="small">For referring ${esc(f.friend_name || f.friend_email)}, earned ${esc(R.prettyShort(f.earned_at.toISOString().slice(0, 10)))}</td></tr>`).join('')}</tbody></table></div>`;
+    }
 
     if (open.length) {
       body += sec('Waiting on you');
@@ -88,8 +96,12 @@ router.get('/', async (req, res, next) => {
 });
 
 // ---------- add a client ----------
-router.get('/clients/new', (req, res) => {
-  res.send(page(req, 'Add a client', `<a class="back" href="/admin">Back</a><h1>Add a client</h1>${clientForm({ level: 'evolution_sd', start_date: R.today() }, '/admin/clients', 'Save client')}`));
+router.get('/clients/new', async (req, res, next) => {
+  try {
+    const { rows } = await db.q('SELECT id, name FROM clients ORDER BY name');
+    const options = rows.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('') || ' ';
+    res.send(page(req, 'Add a client', `<a class="back" href="/admin">Back</a><h1>Add a client</h1>${clientForm({ level: 'evolution_sd', start_date: R.today() }, '/admin/clients', 'Save client', options)}`));
+  } catch (err) { next(err); }
 });
 
 router.post('/clients', async (req, res, next) => {
@@ -100,7 +112,11 @@ router.post('/clients', async (req, res, next) => {
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
     const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
       [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes]);
-    res.redirect(`/admin/clients/${row.id}?msg=${encodeURIComponent('Client saved. Send her an invitation when you are ready.')}`);
+    const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
+    const msg = referrer
+      ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
+      : 'Client saved. Send her an invitation when you are ready.';
+    res.redirect(`/admin/clients/${row.id}?msg=${encodeURIComponent(msg)}`);
   } catch (err) { next(err); }
 });
 
@@ -160,6 +176,14 @@ router.get('/clients/:id', async (req, res, next) => {
         ? `<div class="tablewrap"><table><tbody>${sessions.map((x) => `<tr><td>${esc(sessionWhen(x.start))}</td><td>${esc(x.title)}</td><td class="small">${esc(sessionHow(x))}${x.inPerson ? `<br>${esc(x.place)}` : ''}</td></tr>`).join('')}</tbody></table></div>`
         : `<p class="small">None found. Sessions show up here and in her app when you add ${esc(c.email)} as a guest on the Google Calendar event.</p>`;
     }
+    const refs = await referrals.referralsBy(c.id);
+    if (refs.length) {
+      body += sec('Friends she referred');
+      body += `<div class="tablewrap"><table><tbody>${refs.map((f) => `<tr><td>${esc(f.friend_name || '')}<br><span class="small">${esc(f.friend_email || '')}</span></td>
+        <td class="small">${f.reward === 'delivered' ? 'Outfit Refresh delivered' : f.reward === 'earned' ? 'Became a client. Outfit Refresh earned' : 'Interested, booking a call'}</td>
+        <td>${f.reward === 'earned' ? `<form method="post" action="/admin/referrals/${f.id}/delivered"><button class="btn sm">Outfit Refresh delivered</button></form>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    }
+
     body += sec('Her details');
     body += clientForm(c, `/admin/clients/${c.id}`, 'Save changes');
 
@@ -248,6 +272,49 @@ router.post('/requests/:id/done', async (req, res, next) => {
   try {
     const { rows: [r] } = await db.q("UPDATE requests SET status='done' WHERE id=$1 RETURNING client_id", [req.params.id]);
     r ? back(res, r.client_id, 'Marked complete.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+
+// ---------- referrals and settings ----------
+router.post('/referrals/:id/delivered', async (req, res, next) => {
+  try {
+    const { rows: [f] } = await db.q('SELECT referrer_id FROM referrals WHERE id=$1', [req.params.id]);
+    await referrals.markDelivered(req.params.id);
+    res.redirect(f ? `/admin/clients/${f.referrer_id}?msg=${encodeURIComponent('Marked as delivered. She will see it in her app.')}` : '/admin');
+  } catch (err) { next(err); }
+});
+
+router.get('/settings', async (req, res, next) => {
+  try {
+    const set = await referrals.getSettings();
+    const field = (key, label, rows, hint) => `<label class="full">${esc(label)}${rows
+      ? `<textarea name="${key}" rows="${rows}">${esc(set[key])}</textarea>`
+      : `<input name="${key}" value="${esc(set[key])}" placeholder="https://">`}${hint ? `<span class="small">${esc(hint)}</span>` : ''}</label>`;
+    res.send(page(req, 'Settings', `<a class="back" href="/admin">Back</a><h1>Settings</h1>${flash(req.query.msg)}
+      <p>These are the words and links on the page a friend sees when a client shares her referral link.</p>
+      <form method="post" action="/admin/settings" class="grid2">
+        ${field('call_url', 'Your 15-minute call link', 0, 'Your Calendly link for the MGS 15-Minute Style Possibilities Call.')}
+        ${field('intro', 'A short line about you', 2)}
+        ${field('transformation_text', 'The Transformation', 3)}
+        ${field('transformation_url', 'Link to learn more about The Transformation', 0, 'Optional. Leave empty to hide the button.')}
+        ${field('evolution_text', 'The Evolution', 3)}
+        ${field('evolution_url', 'Link to learn more about The Evolution', 0, 'Optional. Leave empty to hide the button.')}
+        <div class="full"><button class="btn">Save settings</button></div>
+      </form>`));
+  } catch (err) { next(err); }
+});
+
+router.post('/settings', async (req, res, next) => {
+  try {
+    const values = {};
+    for (const k of Object.keys(referrals.SETTING_DEFAULTS)) {
+      if (!(k in req.body)) continue;
+      let v = String(req.body[k] || '').trim();
+      if (k.endsWith('_url') && v && !/^https:\/\//i.test(v)) v = '';
+      values[k] = v;
+    }
+    await referrals.saveSettings(values);
+    res.redirect('/admin/settings?msg=' + encodeURIComponent('Saved.'));
   } catch (err) { next(err); }
 });
 

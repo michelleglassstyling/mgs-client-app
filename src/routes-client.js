@@ -3,6 +3,7 @@ const R = require('./rules');
 const db = require('./db');
 const { layout, esc, sec, flash, sessionWhen, sessionHow, isWardrobe } = require('./views');
 const calendar = require('./calendar');
+const referrals = require('./referrals');
 const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
 const { notifyMichelle } = require('./email');
 
@@ -118,6 +119,7 @@ router.get('/', requireClient, async (req, res, next) => {
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
         <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
       body += sessionsHtml(c);
+      body += await referralHtml(req, c);
       return res.send(layout({ title: 'Home', body, user: req }));
     }
 
@@ -163,9 +165,96 @@ router.get('/', requireClient, async (req, res, next) => {
       body += sec('Your recent requests');
       body += reqs.map((r) => `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${esc(R.prettyShort(String(r.created_at.toISOString()).slice(0, 10)))}</span></div><p>${requestStatus(r)}</p></div>`).join('');
     }
+    body += await referralHtml(req, c);
     res.send(layout({ title: 'Home', body, user: req }));
   } catch (err) { next(err); }
 });
+
+// ---------- referral page for a friend (public, no sign-in) ----------
+const tooMany = new Map(); // ip -> [times], a light guard against form spam
+function rateLimited(ip) {
+  const now = Date.now();
+  const list = (tooMany.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  list.push(now);
+  tooMany.set(ip, list);
+  return list.length > 5;
+}
+
+function offerCard(title, text, url) {
+  return `<div class="card offer"><h3>${esc(title)}</h3><p>${esc(text)}</p>${url ? `<p><a class="btn ghost sm" href="${esc(url)}" target="_blank" rel="noopener">Learn more about ${esc(title)}</a></p>` : ''}</div>`;
+}
+
+async function friendPage(req, res, referrer, error, values = {}) {
+  const set = await referrals.getSettings();
+  const name = first(referrer.name);
+  res.send(layout({ title: `${name} thought of you`, body: `
+    <section class="card lux center friend">
+      <p class="eyebrow">A personal invitation</p>
+      <h1>${esc(name)} thought of you</h1>
+      <p>${esc(name)} works with me one-to-one, and she sent you this page because she thinks you would enjoy it too. ${esc(set.intro)}</p>
+    </section>
+    ${sec('Start with a 15-minute call')}
+    <p>Tell me your name and email, then pick a time for a free 15-minute Style Possibilities call. I will call you, and we will talk about what you want from your style and whether we are a good match.</p>
+    ${error ? `<div class="flash warn">${esc(error)}</div>` : ''}
+    <form method="post" action="/r/${esc(referrer.ref_code)}" class="stack">
+      <label>Your name<input name="name" required autocomplete="name" value="${esc(values.name || '')}"></label>
+      <label>Your email<input name="email" type="email" required autocomplete="email" value="${esc(values.email || '')}"></label>
+      <label class="hp" aria-hidden="true">Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label>
+      <button class="btn">Choose a time for my call</button>
+    </form>
+    ${sec('Ways to work with me')}
+    ${offerCard('The Transformation', set.transformation_text, set.transformation_url)}
+    ${offerCard('The Evolution', set.evolution_text, set.evolution_url)}` }));
+}
+
+router.get('/r/:code', async (req, res, next) => {
+  try {
+    const referrer = await referrals.referrerByCode(req.params.code);
+    if (!referrer) return res.redirect('/signin');
+    await friendPage(req, res, referrer);
+  } catch (err) { next(err); }
+});
+
+router.post('/r/:code', async (req, res, next) => {
+  try {
+    const referrer = await referrals.referrerByCode(req.params.code);
+    if (!referrer) return res.redirect('/signin');
+    const name = String(req.body.name || '').trim().slice(0, 120);
+    const email = String(req.body.email || '').trim().toLowerCase().slice(0, 200);
+    const set = await referrals.getSettings();
+    const go = () => {
+      const u = new URL(set.call_url);
+      if (name) u.searchParams.set('name', name);
+      if (email) u.searchParams.set('email', email);
+      return res.redirect(u.toString());
+    };
+    if (req.body.website) return go(); // filled by a bot
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return friendPage(req, res, referrer, 'Please add your name and a full email address.', { name, email });
+    if (!rateLimited(req.ip)) await referrals.recordInterest(referrer, name, email);
+    return go();
+  } catch (err) { next(err); }
+});
+
+// ---------- the client's own referral link ----------
+async function referralHtml(req, c) {
+  const code = await referrals.ensureRefCode(c);
+  const link = `${baseUrl(req)}/r/${code}`;
+  const mine = await referrals.referralsBy(c.id);
+  const label = (r) => (r.reward === 'delivered' ? 'Your Outfit Refresh is in your closet'
+    : r.reward === 'earned' ? 'Started with me. Your Outfit Refresh is on its way'
+      : 'Booking a call with me');
+  return `${sec('Refer a friend')}
+    <section class="card refer">
+      <p>When a friend you send my way starts The Transformation or The Evolution, I will style an Outfit Refresh for you: 8 new looks in your Hue &amp; Stripe closet, a $245 value. Share your personal link so I know she came from you.</p>
+      <p class="reflink"><input readonly value="${esc(link)}" aria-label="Your referral link" id="reflink"></p>
+      <div class="actions inline">
+        <button class="btn sm" type="button" onclick="(function(b){var i=document.getElementById('reflink');i.select();(navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).then(function(){b.textContent='Copied'},function(){document.execCommand('copy');b.textContent='Copied'})})(this)">Copy my link</button>
+        <button class="btn sm ghost share" type="button" hidden onclick="navigator.share({title:'Michelle Glass Styling',text:'I think you would love working with Michelle.',url:document.getElementById('reflink').value}).catch(function(){})">Share</button>
+      </div>
+      <script>if (navigator.share) document.querySelectorAll('.refer .share').forEach(function(b){b.hidden=false});</script>
+      ${mine.length ? `<ul class="refs">${mine.map((r) => `<li><strong>${esc(first(r.friend_name) || 'A friend')}</strong> <span class="small">${esc(label(r))}</span></li>`).join('')}</ul>` : ''}
+    </section>`;
+}
 
 // ---------- sessions from Michelle's Google Calendar ----------
 function sessionsHtml(c) {

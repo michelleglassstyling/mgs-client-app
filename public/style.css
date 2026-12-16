@@ -125,3 +125,11 @@ tr:last-child td { border-bottom: 0; }
 .card.session .dates { color: #8C6D16; font-weight: 700; margin: .2rem 0 .6rem; opacity: 1; }
 .card.session .btn { margin: 0 0 .4rem; }
 .card.session .how { margin: 0 0 .5rem; font-style: italic; }
+
+/* Referrals */
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.reflink input { width: 100%; font: 16px Lora, Georgia, serif; padding: 10px; border: 1px solid #D9C49A; background: #FAF7F2; color: #3B2B20; }
+.refs { list-style: none; padding: 0; margin: 14px 0 0; }
+.refs li { padding: 8px 0; border-top: 1px solid var(--line); }
+.refs li .small { display: block; }
+.card.offer h3 { margin-top: 0; }
