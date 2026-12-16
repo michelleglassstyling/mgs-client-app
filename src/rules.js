@@ -199,7 +199,8 @@ function voxerUntil(client) {
   const until = client.bible_on ? addDays(client.bible_on, VOXER_AFTER_BIBLE_DAYS) : addDays(g, VOXER_NO_BIBLE_DAYS);
   return until < max ? until : max;
 }
-const voxerOpen = (client, onDate) => { const u = voxerUntil(client); return !u || onDate <= u; };
+// Michelle can switch Voxer off for any client (show_voxer false), whatever the dates say.
+const voxerOpen = (client, onDate) => { if (client.show_voxer === false) return false; const u = voxerUntil(client); return !u || onDate <= u; };
 
 // When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
 // wardrobe appointment, or the day her Evolution year ends.

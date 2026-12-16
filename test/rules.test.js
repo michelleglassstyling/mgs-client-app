@@ -157,3 +157,11 @@ test('Transformation journey checks itself off', () => {
   assert.equal(R.startHereDue({ start_date: '2026-12-01' }, '2026-12-21'), true);
   assert.equal(R.startHereDue({ start_date: '2026-12-01' }, '2026-12-22'), false);
 });
+
+test('Michelle can switch Voxer off for any client', () => {
+  const R = require('../src/rules');
+  const c = { level: 'transformation', start_date: '2027-01-01', wardrobe_on: '2027-02-10' };
+  assert.strictEqual(R.voxerOpen(c, '2027-02-12'), true);
+  assert.strictEqual(R.voxerOpen({ ...c, show_voxer: false }, '2027-02-12'), false);
+  assert.strictEqual(R.voxerOpen({ level: 'evolution_sd', start_date: '2027-01-01', show_voxer: false }, '2027-02-12'), false);
+});

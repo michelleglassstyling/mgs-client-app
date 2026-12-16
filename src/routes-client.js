@@ -205,7 +205,7 @@ router.get('/', requireClient, async (req, res, next) => {
         <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
         ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
       </section>
-      <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      <div class="actions">${hueBtn(c)}${c.show_voxer === false ? '' : voxerBtn()}</div>`;
     }
     const set = await referrals.getSettings();
     const t = R.today();
@@ -364,7 +364,7 @@ async function nextStepsHtml(c) {
     const btn = set.evolution_url
       ? `<a class="btn" href="${esc(set.evolution_url)}" target="_blank" rel="noopener">Learn about The Evolution</a>`
       : `<a class="btn" href="${esc(set.call_url)}" target="_blank" rel="noopener">Book a call to talk about it</a>`;
-    const until = steps.voxerUntil && R.today() <= steps.voxerUntil
+    const until = steps.voxerUntil && c.show_voxer !== false && R.today() <= steps.voxerUntil
       ? `<p>Your Voxer access with me is open through ${esc(R.pretty(steps.voxerUntil))}. If you would like to keep me close after that, The Evolution is how we do it.</p>` : '';
     top = `<section class="card lux nudge"><p class="eyebrow">Your next step</p><h2>The Evolution</h2>
       <p>${esc(set.evolution_text)}</p>${until}<div class="actions">${btn}</div></section>`;

@@ -36,6 +36,7 @@ function cleanClient(body) {
     hue_url: String(body.hue_url || '').trim() || null,
     notes: String(body.notes || '').trim() || null,
     show_evolution: body.show_evolution === 'on',
+    show_voxer: body.show_voxer === 'on',
   };
   if (R.LEVELS[c.level].evolution && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
   return c;
@@ -51,6 +52,7 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
     <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">Leave blank and the app sets it 12 months after the start date.</span></label>
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
     <label class="full check"><input type="checkbox" name="show_evolution" ${c.show_evolution === false ? '' : 'checked'}> Suggest The Evolution to her<span class="small">Untick this and she never sees The Evolution in her app, as a first year or a renewal. Nothing tells her it is off.</span></label>
+    <label class="full check"><input type="checkbox" name="show_voxer" ${c.show_voxer === false ? '' : 'checked'}> Show her the Voxer button<span class="small">Untick this to turn Voxer off in her app right away, for example if a date looks wrong. Tick it again to turn it back on.</span></label>
     <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
     ${referrerOptions ? `<label class="full">Referred by<select name="referred_by"><option value="">Nobody, or I am not sure</option>${referrerOptions}</select><span class="small">If a friend's referral link sent her, the app finds it by her email. Choose a name here when she used a different email.</span></label>` : ''}
     <div class="full"><button class="btn">${esc(button)}</button></div>
@@ -156,8 +158,8 @@ router.post('/clients', async (req, res, next) => {
     if (!c.name || !c.email) return res.redirect('/admin/clients/new');
     const existing = await db.clientByEmail(c.email);
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
-    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution]);
+    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer]);
     const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
     const msg = referrer
       ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
@@ -198,7 +200,7 @@ router.get('/clients/:id', async (req, res, next) => {
       body += sec('Where she is');
       body += `<div class="tablewrap"><table><tbody>
         <tr><th>Wardrobe appointment</th><td>${m.wardrobe_on ? esc(R.pretty(m.wardrobe_on)) : 'Not on your calendar yet'}</td></tr>
-        <tr><th>Voxer open through</th><td>${until ? esc(R.pretty(until)) : 'Add her start date'}${m.wardrobe_on ? '' : ' <span class="small">(90 days after her start until her wardrobe appointment is booked)</span>'}</td></tr>
+        <tr><th>Voxer open through</th><td>${c.show_voxer === false ? 'Switched off by you' : until ? esc(R.pretty(until)) : 'Add her start date'}${m.wardrobe_on ? '' : ' <span class="small">(90 days after her start until her wardrobe appointment is booked)</span>'}</td></tr>
         <tr><th>Style Bible</th><td>${m.bible_on ? `Added ${esc(R.pretty(m.bible_on))}` : 'Not added yet'}</td></tr>
         <tr><th>The Evolution</th><td>${esc(evoNote)}</td></tr>
       </tbody></table></div>`;
@@ -287,8 +289,8 @@ router.post('/clients/:id', async (req, res, next) => {
     const c = cleanClient(req.body);
     const other = await db.clientByEmail(c.email);
     if (other && String(other.id) !== String(req.params.id)) return back(res, req.params.id, 'Another client already uses that email.');
-    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9 WHERE id=$10',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, req.params.id]);
+    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10 WHERE id=$11',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, req.params.id]);
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });
