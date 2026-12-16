@@ -20,6 +20,7 @@ app.use((req, res, next) => {
 app.use(loadUser);
 
 app.get('/health', (req, res) => res.send('ok'));
+app.use(require('./url').toHomeAddress);
 app.use('/admin', require('./routes-admin'));
 app.use('/', require('./routes-client'));
 
