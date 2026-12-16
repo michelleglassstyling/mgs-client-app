@@ -1,0 +1,170 @@
+// Business rules: levels, allowances, dates, business days and lead times.
+// Dates are plain 'YYYY-MM-DD' strings everywhere, so time zones never shift a day.
+
+const LEVELS = {
+  transformation: { title: 'The Transformation', sub: '', evolution: false },
+  evolution_sd: { title: 'The Evolution', sub: 'with Style Development', evolution: true },
+  evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true },
+};
+
+// Evolution allowances. "requestable" items are used up when she submits a request form.
+const ITEMS = [
+  { key: 'style_development', label: 'Style Development', short: 'Style Development', allow: (lvl) => (lvl === 'evolution_sd' ? 1 : 0) },
+  { key: 'seasonal_shop', label: 'Seasonal shops', short: 'Seasonal shop', allow: () => 2, note: 'Spring and fall' },
+  { key: 'closet_edit', label: 'Closet edits', short: 'Closet edit', allow: () => 2 },
+  { key: 'mini_shop', label: 'Mini shops', short: 'Mini shop', allow: () => 4, requestable: true },
+  { key: 'occasion', label: 'Occasion Stylings', short: 'Occasion Styling', allow: () => 2, requestable: true },
+  { key: 'quarterly_call', label: 'Quarterly look-ahead calls', short: 'Quarterly call', allow: () => 4, note: '30 minutes each' },
+];
+const ITEM = Object.fromEntries(ITEMS.map((i) => [i.key, i]));
+
+const TRANSFORMATION_INCLUDES = [
+  'Color analysis and body shape',
+  'A closet session',
+  'One shop',
+  '20 styled looks',
+  'Your mood board',
+  'Your personal wardrobe bible',
+  'About a month of Voxer access',
+];
+
+// Lead times for Occasion Styling, in days before the date.
+const OCCASION_TYPES = {
+  event: { label: 'An event', days: 42, weeks: 6, explain: 'An event needs at least 6 weeks, so there is time to find up to 3 options, have them delivered, try them on together and leave room for your tailor.' },
+  trip_shop: { label: 'A trip, with a mini shop', days: 28, weeks: 4, explain: 'A trip with a mini shop needs at least 4 weeks before you leave.' },
+  trip_pack: { label: 'A trip, packing from my own closet', days: 14, weeks: 2, explain: 'Packing from your own closet needs at least 2 weeks before you leave.' },
+};
+
+const PICKS_BUSINESS_DAYS = 5;
+
+// ---------- date helpers ----------
+function parse(d) {
+  const [y, m, day] = String(d).slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, day));
+}
+function fmt(dt) {
+  return dt.toISOString().slice(0, 10);
+}
+function addDays(d, n) {
+  const dt = parse(d);
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return fmt(dt);
+}
+function addMonths(d, n) {
+  const dt = parse(d);
+  const day = dt.getUTCDate();
+  dt.setUTCDate(1);
+  dt.setUTCMonth(dt.getUTCMonth() + n);
+  const last = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+  dt.setUTCDate(Math.min(day, last));
+  return fmt(dt);
+}
+function daysBetween(a, b) {
+  return Math.round((parse(b) - parse(a)) / 86400000);
+}
+function isValidDate(d) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && fmt(parse(d)) === d;
+}
+// Today in Michelle's time zone (Fort Mill, SC by default).
+function today(tz = process.env.APP_TIMEZONE || 'America/New_York') {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function pretty(d) {
+  if (!d) return '';
+  return parse(d).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
+function prettyShort(d) {
+  if (!d) return '';
+  return parse(d).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+// ---------- holidays and business days ----------
+function nthWeekday(year, month, weekday, n) {
+  // month 0-11, weekday 0=Sun. n=-1 means last.
+  if (n === -1) {
+    const dt = new Date(Date.UTC(year, month + 1, 0));
+    while (dt.getUTCDay() !== weekday) dt.setUTCDate(dt.getUTCDate() - 1);
+    return fmt(dt);
+  }
+  const dt = new Date(Date.UTC(year, month, 1));
+  while (dt.getUTCDay() !== weekday) dt.setUTCDate(dt.getUTCDate() + 1);
+  dt.setUTCDate(dt.getUTCDate() + 7 * (n - 1));
+  return fmt(dt);
+}
+function observed(year, month, day) {
+  const dt = new Date(Date.UTC(year, month, day));
+  if (dt.getUTCDay() === 6) dt.setUTCDate(dt.getUTCDate() - 1);
+  if (dt.getUTCDay() === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+  return fmt(dt);
+}
+function federalHolidays(year) {
+  return [
+    { day: observed(year, 0, 1), name: "New Year's Day" },
+    { day: nthWeekday(year, 0, 1, 3), name: 'Martin Luther King Jr. Day' },
+    { day: nthWeekday(year, 1, 1, 3), name: "Presidents' Day" },
+    { day: nthWeekday(year, 4, 1, -1), name: 'Memorial Day' },
+    { day: observed(year, 5, 19), name: 'Juneteenth' },
+    { day: observed(year, 6, 4), name: 'Independence Day' },
+    { day: nthWeekday(year, 8, 1, 1), name: 'Labor Day' },
+    { day: nthWeekday(year, 9, 1, 2), name: 'Columbus Day' },
+    { day: observed(year, 10, 11), name: 'Veterans Day' },
+    { day: nthWeekday(year, 10, 4, 4), name: 'Thanksgiving' },
+    { day: observed(year, 11, 25), name: 'Christmas Day' },
+  ];
+}
+function isBusinessDay(d, daysOff = new Set()) {
+  const wd = parse(d).getUTCDay();
+  if (wd === 0 || wd === 6) return false;
+  if (daysOff.has(d)) return false;
+  const y = parse(d).getUTCFullYear();
+  for (const yr of [y, y + 1]) {
+    if (federalHolidays(yr).some((h) => h.day === d)) return false;
+  }
+  return true;
+}
+// The date that is n business days after d (d itself does not count).
+function addBusinessDays(d, n, daysOff = new Set()) {
+  let cur = d;
+  let left = n;
+  while (left > 0) {
+    cur = addDays(cur, 1);
+    if (isBusinessDay(cur, daysOff)) left -= 1;
+  }
+  return cur;
+}
+
+// ---------- allowances ----------
+// usedByItem: { mini_shop: 2, ... } (sum of usage amounts, adjustments included)
+function allowances(level, usedByItem = {}) {
+  if (!LEVELS[level] || !LEVELS[level].evolution) return [];
+  return ITEMS.map((i) => {
+    const total = i.allow(level);
+    const used = Math.max(0, usedByItem[i.key] || 0);
+    return { ...i, total, used, left: Math.max(0, total - used) };
+  }).filter((i) => i.total > 0 || i.used > 0);
+}
+
+// Why a request form is locked, or null when she can submit.
+function requestBlock(client, item, usedByItem, onDate = today()) {
+  if (!LEVELS[client.level] || !LEVELS[client.level].evolution) return 'not_evolution';
+  if (client.payment_status === 'paused') return 'paused';
+  if (client.start_date && onDate < client.start_date) return 'not_started';
+  if (client.end_date && onDate > client.end_date) return 'ended';
+  const a = allowances(client.level, usedByItem).find((x) => x.key === item);
+  if (!a || a.left <= 0) return 'none_left';
+  return null;
+}
+
+function occasionCheck(type, date, onDate = today()) {
+  const t = OCCASION_TYPES[type];
+  if (!t) return { ok: false, reason: 'type' };
+  if (!isValidDate(date)) return { ok: false, reason: 'date' };
+  const earliest = addDays(onDate, t.days);
+  return { ok: date >= earliest, earliest, reason: date >= earliest ? null : 'too_soon' };
+}
+
+module.exports = {
+  LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
+  addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,
+  federalHolidays, isBusinessDay, addBusinessDays, allowances, requestBlock, occasionCheck,
+};
