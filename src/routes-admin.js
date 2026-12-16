@@ -7,7 +7,7 @@ const { sendSignInLink, setView, clearView, feedToken } = require('./auth');
 const seasonal = require('./seasonal');
 const multer = require('multer');
 const { send } = require('./email');
-const MAX_MB = 25;
+const MAX_MB = 50;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024, files: 1 } });
 const calendar = require('./calendar');
 const referrals = require('./referrals');
@@ -238,7 +238,7 @@ router.get('/clients/:id', async (req, res, next) => {
     }).join('') : '<p class="small">No requests yet.</p>';
 
     const { rows: docs } = await db.q('SELECT id, title, url, filename, created_at FROM documents WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
-    body += sec('Her documents');
+    body += `<div id="documents"></div>${sec('Her documents')}${req.query.docmsg ? flash(req.query.docmsg, req.query.docok ? 'ok' : 'warn') : ''}`;
     body += docs.length ? `<div class="tablewrap"><table><tbody>${docs.map((d) => `<tr><td><a href="${d.url ? esc(d.url) : `/admin/documents/${d.id}/file`}" target="_blank" rel="noopener">${esc(d.title)}</a><br><span class="small">${d.url ? 'Link' : esc(d.filename || 'File')} · added ${esc(R.prettyShort(d.created_at.toISOString().slice(0, 10)))}</span></td>
       <td><form method="post" action="/admin/documents/${d.id}/delete" onsubmit="return confirm('Remove this document from her app?')"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">Nothing yet. When you add her Style Bible or anything else here, a Documents tab appears in her app.</p>';
     body += `<form method="post" action="/admin/clients/${c.id}/documents" enctype="multipart/form-data" class="grid2">
@@ -283,6 +283,8 @@ router.get('/clients/:id', async (req, res, next) => {
 });
 
 const back = (res, id, msg) => res.redirect(`/admin/clients/${id}?msg=${encodeURIComponent(msg)}`);
+// Document messages show right next to the upload form, so they are never missed at the top of the page.
+const backDoc = (res, id, msg, ok = false) => res.redirect(`/admin/clients/${id}?docmsg=${encodeURIComponent(msg)}${ok ? '&docok=1' : ''}#documents`);
 
 router.post('/clients/:id', async (req, res, next) => {
   try {
@@ -297,17 +299,18 @@ router.post('/clients/:id', async (req, res, next) => {
 
 // ---------- documents ----------
 router.post('/clients/:id/documents', (req, res, next) => upload.single('file')(req, res, (err) => {
-  if (err) return back(res, req.params.id, err.code === 'LIMIT_FILE_SIZE' ? `That file is over ${MAX_MB} MB. Try a smaller PDF, or paste a link to it.` : 'That upload did not work. Please try again.');
+  if (err) return backDoc(res, req.params.id, err.code === 'LIMIT_FILE_SIZE' ? `Not added: that file is over ${MAX_MB} MB. Try a smaller PDF, or paste a link to it instead.` : 'Not added: that upload did not work. Please try again.');
   next();
 }), async (req, res, next) => {
   try {
     const c = await db.clientById(req.params.id);
     if (!c) return res.redirect('/admin');
     const title = String(req.body.title || '').trim().slice(0, 120);
-    let url = String(req.body.url || '').trim();
-    if (url && !/^https:\/\//i.test(url)) url = '';
+    // A link pasted without https:// (www.canva.com/...) still works.
+    let url = String(req.body.url || '').trim().replace(/^http:\/\//i, 'https://');
+    if (url && !/^https:\/\//i.test(url)) url = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(url) ? `https://${url}` : '';
     const f = req.file && req.file.size ? req.file : null;
-    if (!title || (!f && !url)) return back(res, c.id, 'Add a title, then upload a file or paste a link.');
+    if (!title || (!f && !url)) return backDoc(res, c.id, 'Not added: give it a title, then upload a file or paste a link.');
     await db.q('INSERT INTO documents (client_id, title, url, filename, mime, data) VALUES ($1,$2,$3,$4,$5,$6)',
       [c.id, title, f ? null : url, f ? f.originalname.slice(0, 200) : null, f ? f.mimetype : null, f ? f.buffer : null]);
     if (req.body.notify === 'yes') {
@@ -315,7 +318,7 @@ router.post('/clients/:id/documents', (req, res, next) => upload.single('file')(
       send({ to: c.email, subject: `${title} is ready for you`,
         text: `Hi ${first},\n\n${title} is ready for you in The Lounge, under My Documents. It will be there whenever you need it, including on your phone when you are out shopping.\n\n${baseUrl(req)}/documents\n\nWith love,\nMichelle` });
     }
-    back(res, c.id, req.body.notify === 'yes' ? `Added, and ${c.email} has an email that it is ready.` : 'Added to her app.');
+    backDoc(res, c.id, req.body.notify === 'yes' ? `Added, and ${c.email} has an email that it is ready.` : 'Added to her app.', true);
   } catch (err) { next(err); }
 });
 
