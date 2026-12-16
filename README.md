@@ -36,6 +36,7 @@ A private app for Michelle's one-to-one clients. Clients sign in with an emailed
 | `EMAIL_FROM` | For example `Michelle Glass Styling <hello@michelleglassstyling.com>`. The domain must be verified in Resend |
 | `NOTIFY_EMAIL` | Where new requests are sent. Defaults to the first admin email |
 | `PAYMENT_URL` | Optional. Where a paused client updates her payment method |
+| `DAYS_OFF_CALENDAR_URL` | Optional. The secret address in iCal format of Michelle's "Days off" Google Calendar. Every event on it counts as a day off |
 | `APP_TIMEZONE` | Optional. Defaults to `America/New_York` |
 
 4. Under **Settings > Networking**, generate a domain, or connect a custom one.

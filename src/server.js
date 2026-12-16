@@ -4,6 +4,7 @@ const db = require('./db');
 const { loadUser } = require('./auth');
 const { layout } = require('./views');
 const { startReminders } = require('./reminders');
+const { startCalendar } = require('./calendar');
 
 const app = express();
 app.set('trust proxy', 1); // Railway sits in front of the app
@@ -33,6 +34,7 @@ db.migrate()
   .then(() => {
     app.listen(port, () => console.log(`Client app running on port ${port}`));
     startReminders();
+    startCalendar();
   })
   .catch((err) => {
     console.error('Could not start:', err);

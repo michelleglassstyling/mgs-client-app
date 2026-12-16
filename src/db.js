@@ -74,7 +74,9 @@ async function usedByItem(clientId, db = pool) {
 
 async function daysOffSet() {
   const { rows } = await q('SELECT day FROM days_off');
-  return new Set(rows.map((r) => r.day));
+  const set = new Set(rows.map((r) => r.day));
+  for (const day of require('./calendar').calendarDays().keys()) set.add(day);
+  return set;
 }
 
 async function clientByEmail(email) {
