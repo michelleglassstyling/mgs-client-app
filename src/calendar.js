@@ -71,8 +71,10 @@ function parseIcsSessions(text) {
     // A location with words that are not a web address means she meets Michelle in person.
     const place = location.replace(new RegExp(URL_RE.source, 'gi'), '').replace(/^[\s,;]+|[\s,;]+$/g, '');
     const inPerson = place.length > 0;
-    const linkSource = [fields['X-GOOGLE-CONFERENCE'], fields.LOCATION].map((f) => (f ? f.value : '')).join(' ');
-    const link = inPerson ? '' : (linkSource.match(URL_RE) || [''])[0].replace(/\\[,;]/g, '');
+    // Michelle meets on Zoom, never Google Meet: only a Zoom link becomes the Join button.
+    const linkSource = [fields.LOCATION, fields['X-GOOGLE-CONFERENCE'], fields.DESCRIPTION].map((f) => (f ? f.value : '')).join(' ');
+    const zoom = (linkSource.match(/https:\/\/[a-z0-9.-]*zoom\.us\/[^\s<>"\\]+/i) || [''])[0];
+    const link = inPerson ? '' : zoom;
     out.push({
       start, end,
       title: fields.SUMMARY ? unescapeText(fields.SUMMARY.value) : 'Session with Michelle',

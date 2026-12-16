@@ -64,7 +64,7 @@ test('sessions: guests are matched by email, declined guests and cancelled event
   assert.strictEqual(list[0].start.toISOString(), '2027-01-05T15:00:00.000Z'); // 10am Eastern
   assert.deepStrictEqual(list[0].guests, ['sarah@example.com']);
   assert.strictEqual(list[0].link, 'https://us02web.zoom.us/j/123456789');
-  assert.strictEqual(list[1].link, 'https://meet.google.com/abc-defg-hij');
+  assert.strictEqual(list[1].link, '', 'a Google Meet link is never used');
 });
 
 test('summer times convert with daylight saving', () => {
@@ -84,6 +84,12 @@ test('session lengths follow Michelle\'s list, and color analysis is shorter whe
   assert.strictEqual(R.sessionMinutes('Color analysis results call', false, 90), 60);
   assert.strictEqual(R.sessionMinutes('Coffee chat', false, 45), 45);
   assert.deepStrictEqual([30, 60, 90, 180, 300].map(R.prettyLength), ['30 minutes', '1 hour', '1.5 hours', '3 hours', '5 hours']);
+});
+
+test('a Zoom link in the description is found', () => {
+  const [x] = parseIcsSessions(ics([ev(['DTSTART:20270203T150000Z', 'SUMMARY:Call', 'ATTENDEE:mailto:a@b.com',
+    'DESCRIPTION:Join Zoom Meeting\\nhttps://us06web.zoom.us/j/987?pwd=abc\\n\\nMeeting ID: 987']), ]));
+  assert.strictEqual(x.link, 'https://us06web.zoom.us/j/987?pwd=abc');
 });
 
 test('an address in the location means in person, with no join link', () => {

@@ -43,15 +43,12 @@ function sessionWhen(start) {
 }
 const isWardrobe = (title) => /wardrobe/i.test(String(title || ''));
 
-// "About 3 hours, in person" or "About 1 hour on Zoom".
+// "About 3 hours, in person" or "About 1 hour, on Zoom".
 function sessionHow(x) {
   const R = require('./rules');
   const length = R.prettyLength(R.sessionMinutes(x.title, x.inPerson, (x.end - x.start) / 60000));
-  let where = '';
-  if (x.inPerson) where = 'in person';
-  else if (/zoom\.us/i.test(x.link)) where = 'on Zoom';
-  else if (/meet\.google/i.test(x.link)) where = 'on Google Meet';
-  else if (x.link) where = 'online';
+  // Michelle's sessions are in person or on Zoom.
+  const where = x.inPerson ? 'in person' : 'on Zoom';
   if (length && where) return `About ${length}, ${where}`;
   if (length) return `About ${length}`;
   return where ? where[0].toUpperCase() + where.slice(1) : '';
