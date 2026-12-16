@@ -67,12 +67,18 @@ function parseIcsSessions(text) {
     const start = toMoment(fields.DTSTART, tz);
     if (!start || Number.isNaN(start.getTime())) continue;
     const end = toMoment(fields.DTEND, tz) || new Date(start.getTime() + 60 * 60 * 1000);
+    const location = fields.LOCATION ? unescapeText(fields.LOCATION.value) : '';
+    // A location with words that are not a web address means she meets Michelle in person.
+    const place = location.replace(new RegExp(URL_RE.source, 'gi'), '').replace(/^[\s,;]+|[\s,;]+$/g, '');
+    const inPerson = place.length > 0;
     const linkSource = [fields['X-GOOGLE-CONFERENCE'], fields.LOCATION].map((f) => (f ? f.value : '')).join(' ');
-    const link = (linkSource.match(URL_RE) || [''])[0].replace(/\\[,;]/g, '');
+    const link = inPerson ? '' : (linkSource.match(URL_RE) || [''])[0].replace(/\\[,;]/g, '');
     out.push({
       start, end,
       title: fields.SUMMARY ? unescapeText(fields.SUMMARY.value) : 'Session with Michelle',
       link,
+      inPerson,
+      place,
       guests: fields.attendees,
     });
   }

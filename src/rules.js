@@ -163,7 +163,32 @@ function occasionCheck(type, date, onDate = today()) {
   return { ok: date >= earliest, earliest, reason: date >= earliest ? null : 'too_soon' };
 }
 
+// ---------- session lengths ----------
+// Matched on the Google Calendar event title, first match wins. Minutes.
+const SESSION_TYPES = [
+  { key: 'wardrobe', match: /wardrobe/i, minutes: 180 },
+  { key: 'closet', match: /closet/i, minutes: 300 },
+  { key: 'color', match: /colou?r/i, minutes: 90, virtualMinutes: 60 },
+  { key: 'look_ahead', match: /look[\s-]*ahead|quarterly/i, minutes: 30 },
+  { key: 'consultation', match: /consult/i, minutes: 60 },
+];
+
+// How long to plan for: Michelle's set length for known sessions, otherwise the calendar's.
+function sessionMinutes(title, inPerson, calendarMinutes) {
+  const t = SESSION_TYPES.find((x) => x.match.test(String(title || '')));
+  if (t) return !inPerson && t.virtualMinutes ? t.virtualMinutes : t.minutes;
+  return calendarMinutes > 0 ? Math.round(calendarMinutes) : null;
+}
+
+function prettyLength(min) {
+  if (!min) return '';
+  if (min < 60) return `${min} minutes`;
+  const h = Math.round((min / 60) * 2) / 2;
+  return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+}
+
 module.exports = {
+  SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
   addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,
   federalHolidays, isBusinessDay, addBusinessDays, allowances, requestBlock, occasionCheck,

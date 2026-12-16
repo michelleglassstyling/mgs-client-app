@@ -1,7 +1,7 @@
 const express = require('express');
 const R = require('./rules');
 const db = require('./db');
-const { layout, esc, sec, flash, sessionWhen } = require('./views');
+const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
 const { sendSignInLink } = require('./auth');
 const { send } = require('./email');
 const calendar = require('./calendar');
@@ -157,7 +157,7 @@ router.get('/clients/:id', async (req, res, next) => {
       const sessions = calendar.sessionsFor(c.email);
       body += sec('Upcoming sessions');
       body += sessions.length
-        ? `<div class="tablewrap"><table><tbody>${sessions.map((x) => `<tr><td>${esc(sessionWhen(x.start))}</td><td>${esc(x.title)}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="tablewrap"><table><tbody>${sessions.map((x) => `<tr><td>${esc(sessionWhen(x.start))}</td><td>${esc(x.title)}</td><td class="small">${esc(sessionHow(x))}${x.inPerson ? `<br>${esc(x.place)}` : ''}</td></tr>`).join('')}</tbody></table></div>`
         : `<p class="small">None found. Sessions show up here and in her app when you add ${esc(c.email)} as a guest on the Google Calendar event.</p>`;
     }
     body += sec('Her details');

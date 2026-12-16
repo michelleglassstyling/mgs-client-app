@@ -1,7 +1,7 @@
 const express = require('express');
 const R = require('./rules');
 const db = require('./db');
-const { layout, esc, sec, flash, sessionWhen, isWardrobe } = require('./views');
+const { layout, esc, sec, flash, sessionWhen, sessionHow, isWardrobe } = require('./views');
 const calendar = require('./calendar');
 const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
 const { notifyMichelle } = require('./email');
@@ -176,6 +176,8 @@ function sessionsHtml(c) {
   html += list.map((x) => `<div class="card session">
     <div class="prow"><strong>${esc(x.title)}</strong></div>
     <p class="dates">${esc(sessionWhen(x.start))}</p>
+    ${sessionHow(x) ? `<p class="how">${esc(sessionHow(x))}</p>` : ''}
+    ${x.inPerson ? `<p class="small">Where: ${esc(x.place)}</p>` : ''}
     ${x.link ? `<p><a class="btn sm" href="${esc(x.link)}" target="_blank" rel="noopener">Join the session</a></p>` : ''}
     <p class="small">${isWardrobe(x.title)
       ? 'Your wardrobe appointment is timed around your return windows, so it stays on the date we set together. If something urgent comes up, send me a Voxer and we will figure it out.'

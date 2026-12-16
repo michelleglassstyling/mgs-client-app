@@ -71,3 +71,33 @@ test('summer times convert with daylight saving', () => {
   const [x] = parseIcsSessions(ics([ev(['DTSTART;TZID=America/New_York:20270715T140000', 'SUMMARY:Call', 'ATTENDEE:mailto:a@b.com'])]));
   assert.strictEqual(x.start.toISOString(), '2027-07-15T18:00:00.000Z');
 });
+
+const R = require('../src/rules');
+
+test('session lengths follow Michelle\'s list, and color analysis is shorter when virtual', () => {
+  assert.strictEqual(R.sessionMinutes('Closet edit with Sarah', true, 60), 300);
+  assert.strictEqual(R.sessionMinutes('Wardrobe appointment', false, 60), 180);
+  assert.strictEqual(R.sessionMinutes('Initial style consultation', false, 45), 60);
+  assert.strictEqual(R.sessionMinutes('Quarterly look-ahead call', false, 60), 30);
+  assert.strictEqual(R.sessionMinutes('Look ahead call', false, 60), 30);
+  assert.strictEqual(R.sessionMinutes('Color analysis', true, 60), 90);
+  assert.strictEqual(R.sessionMinutes('Color analysis results call', false, 90), 60);
+  assert.strictEqual(R.sessionMinutes('Coffee chat', false, 45), 45);
+  assert.deepStrictEqual([30, 60, 90, 180, 300].map(R.prettyLength), ['30 minutes', '1 hour', '1.5 hours', '3 hours', '5 hours']);
+});
+
+test('an address in the location means in person, with no join link', () => {
+  const [home, zoom] = parseIcsSessions(ics([
+    ev(['DTSTART:20270201T150000Z', 'SUMMARY:Closet edit', 'ATTENDEE:mailto:a@b.com',
+      'LOCATION:12 Elm Street\\, Charlotte\\, NC', 'X-GOOGLE-CONFERENCE:https://meet.google.com/abc']),
+    ev(['DTSTART:20270202T150000Z', 'SUMMARY:Color analysis', 'ATTENDEE:mailto:a@b.com', 'LOCATION:https://us02web.zoom.us/j/1']),
+  ]));
+  assert.strictEqual(home.inPerson, true);
+  assert.strictEqual(home.place, '12 Elm Street, Charlotte, NC');
+  assert.strictEqual(home.link, '');
+  assert.strictEqual(zoom.inPerson, false);
+  assert.strictEqual(zoom.link, 'https://us02web.zoom.us/j/1');
+  const { sessionHow } = require('../src/views');
+  assert.strictEqual(sessionHow(home), 'About 5 hours, in person');
+  assert.strictEqual(sessionHow(zoom), 'About 1 hour, on Zoom');
+});
