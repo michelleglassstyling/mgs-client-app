@@ -101,14 +101,16 @@ CREATE TABLE IF NOT EXISTS offers (
 INSERT INTO offers (name, description, url, position)
 SELECT * FROM (VALUES
   ('The Update', 'A deeper seasonal refresh for Spring or Fall. We look at what needs to shift, shop with purpose and make everything work together for the season ahead.', 'https://www.michelleglassstyling.com/update', 1),
-  ('The Travel Edit', 'Tell me where you are going and what is on the itinerary, and I will build your packing plan for a trip of up to one week: the pieces to bring and the outfits they make for each day.', NULL, 2),
+  ('The Travel Edit', 'Tell me where you are going and what is on the itinerary, and I will build your packing plan for a trip of up to one week: the pieces to bring and the outfits they make for each day.', 'https://www.michelleglassstyling.com/offers/2a6254Gs/checkout', 2),
   ('The Glam', 'One-on-one styling for a photo shoot, a speaking engagement or a big event, so you walk in prepared and focused on the moment instead of your outfit.', 'https://www.michelleglassstyling.com/glam', 3),
   ('The Brand Edit', 'We style what you already own so your wardrobe carries your brand clearly across photos, content and every professional setting.', 'https://www.michelleglassstyling.com/branding', 4),
   ('The Brand Elevation', 'Brand looks built from your closet, plus new pieces where you need them, for the moment your role grows and your image needs more range.', 'https://www.michelleglassstyling.com/branding', 5),
-  ('The Front Row', 'Your year-round style advisory board: every digital program, plus quarterly one-to-one calls with me and looks styled for you after each one.', 'https://www.michelleglassstyling.com/the-front-row', 6),
-  ('The Style Lab', 'Learn how to build outfits through four lenses, form, line, dimension and finish, with live calls for 90 days.', 'https://www.michelleglassstyling.com/style-lab', 7),
-  ('The Style Expansion', 'Six months of deeper learning and coaching on specific topics, from where to invest to accessorizing, in small live calls on Zoom.', 'https://www.michelleglassstyling.com/style-expansion', 8),
-  ('Elevae Activated', 'A year of ongoing support, where you bring your everyday style and life questions to me on monthly live calls.', 'https://www.michelleglassstyling.com/elevae-activated', 9)
+  ('The Outfit Refresh', 'Eight fresh outfits styled from the wardrobe you already own and added to your Hue & Stripe closet, for when you want something new without shopping.', 'https://www.michelleglassstyling.com/offers/Xpg8cFPP/checkout', 6),
+  ('The Style Strategy Hour', 'A private hour with me on Zoom. Bring the outfits, purchases or decisions on your mind, and we will work through them together.', 'https://www.michelleglassstyling.com/offers/R4iApWm2/checkout', 7),
+  ('The Front Row', 'Your year-round style advisory board: every digital program, plus quarterly one-to-one calls with me and looks styled for you after each one.', 'https://www.michelleglassstyling.com/the-front-row', 8),
+  ('The Style Lab', 'Learn how to build outfits through four lenses, form, line, dimension and finish, with live calls for 90 days.', 'https://www.michelleglassstyling.com/style-lab', 9),
+  ('The Style Expansion', 'Six months of deeper learning and coaching on specific topics, from where to invest to accessorizing, in small live calls on Zoom.', 'https://www.michelleglassstyling.com/style-expansion', 10),
+  ('Elevae Activated', 'A year of ongoing support, where you bring your everyday style and life questions to me on monthly live calls.', 'https://www.michelleglassstyling.com/elevae-activated', 11)
 ) AS seed(name, description, url, position)
 WHERE NOT EXISTS (SELECT 1 FROM offers);
 
