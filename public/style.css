@@ -198,4 +198,4 @@ table.todo td.act form { display: inline-block; }
 .homescreen .shareicon { width: 1em; height: 1.2em; vertical-align: -0.2em; color: #8C6D16; }
 
 /* app name under the logo */
-header.top .lounge { margin: .1rem 0 .2rem; font-family: 'Lora', serif; font-size: .78rem; letter-spacing: .28em; text-transform: uppercase; color: #8C6D16; }
+header.top .lounge { margin: .1rem 0 .3rem; font-family: 'Playfair Display', serif; font-style: italic; font-size: 1.35rem; color: #8C6D16; }

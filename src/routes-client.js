@@ -102,7 +102,7 @@ router.get('/signin', (req, res) => {
   res.send(layout({
     title: 'Sign in',
     body: `<section class="card lux center">
-      <h1>Welcome to The Lounge</h1>
+      <h1>Welcome</h1>
       <p>Enter the email you use with me, and I will send you a link to sign in. There is no password to remember.</p>
       <form method="post" action="/signin" class="stack">
         <label>Your email<input type="email" name="email" autocomplete="email" required></label>
