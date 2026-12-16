@@ -49,3 +49,23 @@ test('occasion lead times', () => {
   assert.equal(R.occasionCheck('trip_pack', '2026-12-29', '2026-12-16').ok, false); // under 2 weeks
   assert.equal(R.occasionCheck('trip_pack', '2026-12-30', '2026-12-16').ok, true);
 });
+
+test('seasonal shop windows and who gets nudged', () => {
+  const R = require('../src/rules');
+  const win = { spring_start: '03-01', spring_end: '04-30', fall_start: '09-01', fall_end: '10-31' };
+  assert.deepStrictEqual(R.openSeason('2027-03-15', win), { season: 'spring', start: '2027-03-01', end: '2027-04-30' });
+  assert.strictEqual(R.openSeason('2027-06-01', win), null);
+  assert.strictEqual(R.openSeason('2027-10-31', win).season, 'fall');
+
+  const evo = { level: 'evolution_sd', start_date: '2026-12-01', end_date: '2027-12-01', payment_status: 'active' };
+  assert.strictEqual(R.seasonalNudge(evo, 0, 2, '2027-03-10', win).kind, 'evolution');
+  assert.strictEqual(R.seasonalNudge(evo, 1, 1, '2027-03-10', win), null, 'already had this season');
+  assert.strictEqual(R.seasonalNudge(evo, 0, 0, '2027-09-10', win), null, 'none left');
+  assert.strictEqual(R.seasonalNudge({ ...evo, payment_status: 'paused' }, 0, 2, '2027-03-10', win), null);
+  assert.strictEqual(R.seasonalNudge(evo, 0, 2, '2027-07-10', win), null, 'between seasons');
+  assert.strictEqual(R.seasonalNudge({ ...evo, end_date: '2027-02-01' }, 0, 2, '2027-03-10', win).kind, 'graduate', 'year ended');
+
+  const tr = { level: 'transformation', start_date: '2027-02-20', payment_status: 'active' };
+  assert.strictEqual(R.seasonalNudge(tr, 0, 0, '2027-03-10', win), null, 'still in her Transformation');
+  assert.strictEqual(R.seasonalNudge({ ...tr, start_date: '2026-10-01' }, 0, 0, '2027-03-10', win).kind, 'graduate');
+});

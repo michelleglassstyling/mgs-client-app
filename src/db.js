@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS referrals (
 CREATE INDEX IF NOT EXISTS referrals_referrer_idx ON referrals (referrer_id);
 CREATE INDEX IF NOT EXISTS referrals_email_idx ON referrals (lower(friend_email));
 
+-- Emails sent once, such as one seasonal shop nudge per client per season.
+CREATE TABLE IF NOT EXISTS nudges_sent (
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (client_id, key)
+);
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

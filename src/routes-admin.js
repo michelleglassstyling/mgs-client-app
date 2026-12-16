@@ -291,14 +291,23 @@ router.get('/settings', async (req, res, next) => {
       ? `<textarea name="${key}" rows="${rows}">${esc(set[key])}</textarea>`
       : `<input name="${key}" value="${esc(set[key])}" placeholder="https://">`}${hint ? `<span class="small">${esc(hint)}</span>` : ''}</label>`;
     res.send(page(req, 'Settings', `<a class="back" href="/admin">Back</a><h1>Settings</h1>${flash(req.query.msg)}
-      <p>These are the words and links on the page a friend sees when a client shares her referral link.</p>
       <form method="post" action="/admin/settings" class="grid2">
+        <h2 class="full">Referral page</h2>
+        <p class="full small">The words and links a friend sees when a client shares her referral link.</p>
         ${field('call_url', 'Your 15-minute call link', 0, 'Your Calendly link for the MGS 15-Minute Style Possibilities Call.')}
         ${field('intro', 'A short line about you', 2)}
         ${field('transformation_text', 'The Transformation', 3)}
         ${field('transformation_url', 'Link to learn more about The Transformation', 0, 'Optional. Leave empty to hide the button.')}
         ${field('evolution_text', 'The Evolution', 3)}
         ${field('evolution_url', 'Link to learn more about The Evolution', 0, 'Optional. Leave empty to hide the button.')}
+        <h2 class="full">Seasonal shops</h2>
+        <p class="full small">During these dates, Evolution clients who have not had this season's shop see a note to plan it with you, and Transformation graduates see that the Seasonal Shop is open. Write dates as month-day, so 03-01 is March 1.</p>
+        <label>Spring opens<input name="spring_start" value="${esc(set.spring_start)}" pattern="\\d\\d-\\d\\d" placeholder="03-01"></label>
+        <label>Spring closes<input name="spring_end" value="${esc(set.spring_end)}" pattern="\\d\\d-\\d\\d" placeholder="04-30"></label>
+        <label>Fall opens<input name="fall_start" value="${esc(set.fall_start)}" pattern="\\d\\d-\\d\\d" placeholder="09-01"></label>
+        <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
+        ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
+        <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
         <div class="full"><button class="btn">Save settings</button></div>
       </form>`));
   } catch (err) { next(err); }
@@ -311,6 +320,8 @@ router.post('/settings', async (req, res, next) => {
       if (!(k in req.body)) continue;
       let v = String(req.body[k] || '').trim();
       if (k.endsWith('_url') && v && !/^https:\/\//i.test(v)) v = '';
+      if (/_(start|end)$/.test(k) && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) continue;
+      if (k === 'season_emails') v = v === 'on' ? 'on' : 'off';
       values[k] = v;
     }
     await referrals.saveSettings(values);

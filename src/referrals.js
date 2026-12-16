@@ -15,6 +15,12 @@ const SETTING_DEFAULTS = {
   transformation_url: '',
   evolution_text: 'A full year of styling with me: seasonal shops in spring and fall, closet edits, four mini shops, two Occasion Stylings, quarterly look-ahead calls, and Voxer on weekdays all year.',
   evolution_url: '',
+  spring_start: '03-01',
+  spring_end: '04-30',
+  fall_start: '09-01',
+  fall_end: '10-31',
+  seasonal_shop_url: '',
+  season_emails: 'off',
 };
 
 async function getSettings() {

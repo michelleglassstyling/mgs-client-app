@@ -4,6 +4,7 @@ const db = require('./db');
 const { layout, esc, sec, flash, sessionWhen, sessionHow, isWardrobe } = require('./views');
 const calendar = require('./calendar');
 const referrals = require('./referrals');
+const seasonal = require('./seasonal');
 const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
 const { notifyMichelle } = require('./email');
 
@@ -118,6 +119,7 @@ router.get('/', requireClient, async (req, res, next) => {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
         <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      body += await seasonalHtml(c);
       body += sessionsHtml(c);
       body += await referralHtml(req, c);
       return res.send(layout({ title: 'Home', body, user: req }));
@@ -138,6 +140,7 @@ router.get('/', requireClient, async (req, res, next) => {
       ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
     </section>`;
 
+    body += await seasonalHtml(c);
     body += sessionsHtml(c);
 
     body += sec('What you have left');
@@ -234,6 +237,22 @@ router.post('/r/:code', async (req, res, next) => {
     return go();
   } catch (err) { next(err); }
 });
+
+// ---------- seasonal shop note ----------
+async function seasonalHtml(c) {
+  const set = await referrals.getSettings();
+  const n = await seasonal.nudgeFor(c, set);
+  if (!n) return '';
+  const Season = n.season === 'spring' ? 'Spring' : 'Fall';
+  if (n.kind === 'evolution') {
+    return `<section class="card lux nudge"><p class="eyebrow">${Season} Seasonal Shop</p><h2>It's time for your ${n.season} shop</h2>
+      <p>${Season} is the window for your seasonal shop, and it runs until ${esc(R.prettyShort(n.end))}. Send me a Voxer with what is coming up for you this season, and we will set a date.</p>
+      <div class="actions">${voxerBtn('Plan my ' + n.season + ' shop', 'btn')}</div></section>`;
+  }
+  return `<section class="card lux nudge"><p class="eyebrow">For Transformation graduates</p><h2>The ${Season} Seasonal Shop is open</h2>
+    <p>I'm putting together ${n.season} shops for my Transformation graduates until ${esc(R.prettyShort(n.end))}. If you would like one this season, grab your spot.</p>
+    <div class="actions"><a class="btn" href="${esc(set.seasonal_shop_url)}" target="_blank" rel="noopener">Book my ${n.season} shop</a></div></section>`;
+}
 
 // ---------- the client's own referral link ----------
 async function referralHtml(req, c) {

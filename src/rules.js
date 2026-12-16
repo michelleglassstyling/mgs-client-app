@@ -187,7 +187,44 @@ function prettyLength(min) {
   return `${h} ${h === 1 ? 'hour' : 'hours'}`;
 }
 
+// ---------- seasonal shop windows ----------
+// Windows are month-day pairs ("03-01" to "04-30"). Returns the open season, or null.
+function openSeason(onDate, win) {
+  const md = onDate.slice(5);
+  for (const season of ['spring', 'fall']) {
+    const from = win[`${season}_start`];
+    const to = win[`${season}_end`];
+    if (!/^\d\d-\d\d$/.test(from || '') || !/^\d\d-\d\d$/.test(to || '')) continue;
+    if (md >= from && md <= to) {
+      const y = onDate.slice(0, 4);
+      return { season, start: `${y}-${from}`, end: `${y}-${to}` };
+    }
+  }
+  return null;
+}
+
+// Transformation clients count as graduates about six weeks after they start.
+const GRADUATE_AFTER_DAYS = 42;
+
+// Which seasonal shop nudge a client should see on a date, if any:
+// 'evolution' (use one of hers), 'graduate' (book the standalone shop) or null.
+function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
+  const open = openSeason(onDate, win);
+  if (!open) return null;
+  const lvl = LEVELS[client.level];
+  if (!lvl) return null;
+  const ended = client.end_date && onDate > client.end_date;
+  if (lvl.evolution && !ended) {
+    if (client.payment_status === 'paused' || (client.start_date && onDate < client.start_date)) return null;
+    if (usedThisSeason > 0 || seasonalLeft <= 0) return null;
+    return { kind: 'evolution', ...open };
+  }
+  const graduated = ended || (client.start_date && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS);
+  return graduated ? { kind: 'graduate', ...open } : null;
+}
+
 module.exports = {
+  openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,
   SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
   addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,
