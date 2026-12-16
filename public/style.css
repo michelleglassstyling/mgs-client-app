@@ -191,3 +191,8 @@ table.todo td.act form { display: inline-block; }
 /* picks countdown */
 .picks .countdown { margin: 0 0 .6rem; }
 .picks .countdown .big { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: #8C6D16; margin-right: .3rem; }
+
+/* home screen card */
+.homescreen ol { margin: 0 0 1rem 1.2rem; padding: 0; }
+.homescreen li { margin: .4rem 0; }
+.homescreen .shareicon { width: 1em; height: 1.2em; vertical-align: -0.2em; color: #8C6D16; }

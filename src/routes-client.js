@@ -457,11 +457,34 @@ async function anniversaryHtml(c) {
 }
 
 // ---------- keep the app on her phone ----------
+// Android Chrome offers its own install button (the button below). iPhone has no such button for
+// websites, so iPhone gets clear Share menu steps instead. Each phone sees only its own steps.
 function homeScreenHtml() {
   return `<section class="card homescreen" id="a2hs" hidden><h3>Keep your app on your phone</h3>
-    <p>On iPhone, open this page in Safari, tap the Share button, then Add to Home Screen. On Android, open the menu in Chrome, then tap Add to Home screen. It opens like any other app, already signed in.</p>
+    <div data-os="android" hidden>
+      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <p data-install hidden><button class="btn" type="button" id="a2hs-install">Add to my home screen</button></p>
+      <p data-manual>In Chrome, tap the three dots in the top right corner, then tap <strong>Add to home screen</strong> and choose <strong>Install</strong>. On some phones the menu says <strong>Install app</strong> instead.</p>
+    </div>
+    <div data-os="ios" hidden>
+      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <ol>
+        <li>Tap the Share button <svg class="shareicon" viewBox="0 0 20 24" aria-label="the Share button" role="img"><path d="M10 2v13M6 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10H3v12h14V10h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> at the bottom of Safari. On some iPhones it sits at the top, or under the three dots next to the address.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top right corner.</li>
+      </ol>
+    </div>
     <p><button class="linkbtn" type="button" onclick="localStorage.setItem('a2hs','1');document.getElementById('a2hs').hidden=true">Got it</button></p></section>
-    <script>(function(){var app=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;var small=window.matchMedia('(max-width: 900px)').matches;if(!app&&small&&!localStorage.getItem('a2hs'))document.getElementById('a2hs').hidden=false;})();</script>`;
+    <script>(function(){
+      var card=document.getElementById('a2hs');
+      var app=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+      var ua=navigator.userAgent;var ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);var android=/Android/.test(ua);
+      if(app||localStorage.getItem('a2hs')||!(ios||android))return;
+      card.querySelector('[data-os="'+(ios?'ios':'android')+'"]').hidden=false;card.hidden=false;
+      var later;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();later=e;card.querySelector('[data-install]').hidden=false;card.querySelector('[data-manual]').hidden=true;});
+      document.getElementById('a2hs-install').addEventListener('click',function(){if(!later)return;later.prompt();later.userChoice.then(function(r){if(r.outcome==='accepted'){localStorage.setItem('a2hs','1');card.hidden=true;}later=null;});});
+      window.addEventListener('appinstalled',function(){localStorage.setItem('a2hs','1');card.hidden=true;});
+    })();</script>`;
 }
 
 // ---------- Google review ----------

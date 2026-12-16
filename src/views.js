@@ -30,6 +30,7 @@ function layout({ title, body, user, admin = false, wide = false }) {
 <header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}${nav}</header>
 ${user && user.previewing ? `<div class="preview-bar">You are viewing ${esc(user.member.name)}'s app as she sees it. <form method="post" action="/admin/view/stop"><button class="linkbtn">Back to admin</button></form></div>` : ''}
 <main class="${wide ? 'wide' : ''}">${body}</main>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(function(){});</script>
 </body>
 </html>`;
 }
