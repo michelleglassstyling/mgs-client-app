@@ -120,3 +120,74 @@ tr:last-child td { border-bottom: 0; }
   .btn { width: 100%; }
   .actions.inline .btn, .actions.inline form { width: 100%; }
 }
+
+/* Sessions from Google Calendar */
+.card.session .dates { color: #8C6D16; font-weight: 700; margin: .2rem 0 .6rem; opacity: 1; }
+.card.session .btn { margin: 0 0 .4rem; }
+.card.session .how { margin: 0 0 .5rem; font-style: italic; }
+
+/* Referrals */
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.reflink input { width: 100%; font: 16px Lora, Georgia, serif; padding: 10px; border: 1px solid #D9C49A; background: #FAF7F2; color: #3B2B20; }
+.refs { list-style: none; padding: 0; margin: 14px 0 0; }
+.refs li { padding: 8px 0; border-top: 1px solid var(--line); }
+.refs li .small { display: block; }
+.card.offer h3 { margin-top: 0; }
+.code { letter-spacing: .08em; }
+
+/* offers editor on Settings */
+.offers-edit { display: grid; gap: 16px; }
+.offer-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 14px; }
+.offer-row .full { grid-column: 1 / -1; }
+label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; align-self: end; min-height: 52px; }
+label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--deep-gold); }
+@media (max-width: 640px) { .offer-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* client tabs */
+.tabs { display: flex; justify-content: center; gap: 4px 28px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 4px 0 28px; padding: 0 4px; }
+.tabs a { font: 400 17px 'Playfair Display', Georgia, serif; letter-spacing: .02em; color: var(--soft); text-decoration: none; padding: 12px 2px 10px; min-height: 44px; display: inline-flex; align-items: center; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--gold); }
+@media (max-width: 640px) {
+  .tabs { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; gap: 22px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: none; font-size: 16px; }
+}
+
+/* Michelle previewing a client's app */
+.preview-bar { background: #3B2B20; color: #FAF7F2; text-align: center; font-size: 16px; padding: 10px 16px; display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.preview-bar form { margin: 0; }
+.preview-bar .linkbtn { color: #D4AF37; text-decoration: underline; min-height: 0; padding: 0; }
+/* breathing room between a row of buttons and the card after it */
+.actions + .card, .actions + section { margin-top: 24px; }
+
+.library { font-size: 16px; color: var(--soft); margin-top: 32px; }
+.library a { color: var(--deep-gold); }
+
+/* Transformation journey */
+.journey { list-style: none; margin: 14px 0 0; padding: 0; }
+.journey li { display: flex; gap: 14px; align-items: flex-start; padding: 8px 0; border-top: 1px solid rgba(212,175,55,.35); }
+.journey li:first-child { border-top: 0; }
+.journey .mark { flex: none; width: 24px; height: 24px; border: 1px solid #D4AF37; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; margin-top: 3px; }
+.journey li.done .mark { background: #D4AF37; color: #3B2B20; }
+.journey li.ahead { opacity: .72; }
+.journey .when { display: block; font-size: 15px; font-style: italic; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.card.doc h3, .homescreen h3 { margin-top: 0; }
+
+/* review prompts */
+.review ul.prompts { margin: 0 0 1.2rem 1.2rem; padding: 0; }
+.review ul.prompts li { margin: .35rem 0; font-style: italic; }
+label.full.check { flex-direction: row; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+label.full.check .small { flex-basis: 100%; }
+
+/* to-do list check-offs */
+button.tick { display: inline-flex; align-items: center; gap: .5rem; background: none; border: 0; padding: .3rem 0; font: inherit; color: #3B2B20; cursor: pointer; }
+button.tick .box { width: 1.15rem; height: 1.15rem; border: 1.5px solid #8C6D16; background: #fff; display: inline-block; }
+button.tick:hover .box, button.tick:focus-visible .box { background: #D4AF37; }
+table.todo td.act { white-space: nowrap; text-align: right; }
+table.todo td.act form { display: inline-block; }
+.picks-form label { display: flex; flex-direction: column; }
+/* picks countdown */
+.picks .countdown { margin: 0 0 .6rem; }
+.picks .countdown .big { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: #8C6D16; margin-right: .3rem; }

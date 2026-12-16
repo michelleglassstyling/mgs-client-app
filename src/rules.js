@@ -3,13 +3,12 @@
 
 const LEVELS = {
   transformation: { title: 'The Transformation', sub: '', evolution: false },
-  evolution_sd: { title: 'The Evolution', sub: 'with Style Development', evolution: true },
+  evolution_sd: { title: 'The Evolution', sub: 'new client', evolution: true },
   evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true },
 };
 
 // Evolution allowances. "requestable" items are used up when she submits a request form.
 const ITEMS = [
-  { key: 'style_development', label: 'Style Development', short: 'Style Development', allow: (lvl) => (lvl === 'evolution_sd' ? 1 : 0) },
   { key: 'seasonal_shop', label: 'Seasonal shops', short: 'Seasonal shop', allow: () => 2, note: 'Spring and fall' },
   { key: 'closet_edit', label: 'Closet edits', short: 'Closet edit', allow: () => 2 },
   { key: 'mini_shop', label: 'Mini shops', short: 'Mini shop', allow: () => 4, requestable: true },
@@ -163,7 +162,220 @@ function occasionCheck(type, date, onDate = today()) {
   return { ok: date >= earliest, earliest, reason: date >= earliest ? null : 'too_soon' };
 }
 
+// ---------- session lengths ----------
+// Matched on the Google Calendar event title, first match wins. Minutes.
+const SESSION_TYPES = [
+  { key: 'wardrobe', match: /wardrobe/i, minutes: 180 },
+  { key: 'closet', match: /closet/i, minutes: 300 },
+  { key: 'color', match: /colou?r/i, minutes: 90, virtualMinutes: 60 },
+  { key: 'look_ahead', match: /look[\s-]*ahead|quarterly/i, minutes: 30 },
+  { key: 'consultation', match: /consult/i, minutes: 60 },
+];
+
+// A Transformation client graduates on the day of her wardrobe appointment (from Michelle's calendar,
+// past or booked). With no wardrobe appointment on the calendar, day 90 after her start stands in.
+// Voxer stays open until two weeks after her Style Bible goes into My Documents. If no Style Bible
+// is added, Voxer closes five weeks after the wardrobe day. Voxer never runs past 60 days after the
+// wardrobe day, so a Style Bible added for a past client does not reopen it.
+const VOXER_AFTER_BIBLE_DAYS = 14;
+const VOXER_NO_BIBLE_DAYS = 35;
+const VOXER_MAX_DAYS = 60;
+const WARDROBE_FALLBACK_DAYS = 90;
+function wardrobeOn(client, sessions = [], tz = 'America/New_York') {
+  if (!client.start_date) return null;
+  const days = sessions.filter((x) => !x.noAppt && /wardrobe/i.test(String(x.title || '')))
+    .map((x) => x.start.toLocaleDateString('en-CA', { timeZone: tz }))
+    .filter((d) => d >= client.start_date).sort();
+  return days[0] || null;
+}
+const isTransformation = (client) => Boolean(LEVELS[client.level]) && !LEVELS[client.level].evolution;
+const graduateOn = (client) => (!isTransformation(client) || !client.start_date ? null
+  : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
+const isGraduate = (client, onDate) => { const g = graduateOn(client); return Boolean(g) && onDate >= g; };
+function voxerUntil(client) {
+  const g = graduateOn(client);
+  if (!g) return null;
+  const max = addDays(g, VOXER_MAX_DAYS);
+  const until = client.bible_on ? addDays(client.bible_on, VOXER_AFTER_BIBLE_DAYS) : addDays(g, VOXER_NO_BIBLE_DAYS);
+  return until < max ? until : max;
+}
+// Michelle can switch Voxer off for any client (show_voxer false), whatever the dates say.
+const voxerOpen = (client, onDate) => { if (client.show_voxer === false) return false; const u = voxerUntil(client); return !u || onDate <= u; };
+
+// When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
+// wardrobe appointment, or the day her Evolution year ends.
+const REVIEW_AFTER_WARDROBE_DAYS = 7;
+function reviewDue(client, onDate, pastSessions = [], tz = 'America/New_York') {
+  const lvl = LEVELS[client.level];
+  if (!lvl || !client.start_date) return false;
+  if (lvl.evolution) return Boolean(client.end_date) && onDate >= client.end_date;
+  const wardrobe = pastSessions.find((x) => !x.noAppt && /wardrobe/i.test(String(x.title || ''))
+    && x.start.toLocaleDateString('en-CA', { timeZone: tz }) >= client.start_date);
+  if (!wardrobe) return false;
+  return onDate >= addDays(wardrobe.end.toLocaleDateString('en-CA', { timeZone: tz }), REVIEW_AFTER_WARDROBE_DAYS);
+}
+
+// The Transformation, step by step, checked off from Michelle's calendar and her documents.
+const JOURNEY = [
+  { key: 'consult', label: 'Initial style consultation', test: (t) => /consult/i.test(t) },
+  { key: 'color', label: 'Color analysis', test: (t) => /colou?r/i.test(t) },
+  { key: 'closet', label: 'Closet session', test: (t) => /closet/i.test(t) },
+  { key: 'shop', label: 'Shopping day', shopping: true },
+  { key: 'wardrobe', label: 'Wardrobe appointment', test: (t) => /wardrobe/i.test(t) },
+];
+// past: sessions that ended (newest first); upcoming: booked (soonest first).
+function transformationJourney(past, upcoming, hasBible) {
+  const fits = (step, x) => (step.shopping ? Boolean(x.noAppt) : !x.noAppt && step.test(String(x.title || '')));
+  const steps = JOURNEY.map((step) => {
+    if ((past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
+    const next = (upcoming || []).find((x) => fits(step, x));
+    return next ? { key: step.key, label: step.label, state: 'booked', when: next.start } : { key: step.key, label: step.label, state: 'ahead' };
+  });
+  steps.push({ key: 'bible', label: 'Your Style Bible', state: hasBible ? 'done' : 'ahead' });
+  return steps;
+}
+
+// A welcome card for her first three weeks.
+const START_HERE_DAYS = 21;
+const startHereDue = (client, onDate) => Boolean(client.start_date) && onDate >= client.start_date && daysBetween(client.start_date, onDate) < START_HERE_DAYS;
+
+// A note on the one-year anniversary of The Transformation, shown for a month.
+const anniversaryDue = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date)
+  && onDate >= addMonths(client.start_date, 12) && onDate < addDays(addMonths(client.start_date, 12), 30);
+
+// Evolution sessions the app counts from Michelle's Google Calendar, so she never logs them twice.
+const CALENDAR_ITEMS = [
+  { key: 'seasonal_shop', match: /seasonal|the update/i },
+  { key: 'closet_edit', match: /closet/i },
+  { key: 'quarterly_call', match: /look[\s-]*ahead|quarterly/i },
+];
+const calendarItem = (title) => (CALENDAR_ITEMS.find((x) => x.match.test(String(title || ''))) || {}).key || null;
+
+// { seasonal_shop: 1, ... } for sessions whose local date falls between from and to (inclusive).
+function calendarUsage(sessions, from, to, tz = 'America/New_York') {
+  const out = {};
+  for (const x of sessions || []) {
+    if (x.noAppt) continue;
+    const key = calendarItem(x.title);
+    if (!key) continue;
+    const day = x.start.toLocaleDateString('en-CA', { timeZone: tz });
+    if (day < from || (to && day > to)) continue;
+    out[key] = (out[key] || 0) + 1;
+  }
+  return out;
+}
+
+// How long to plan for: Michelle's set length for known sessions, otherwise the calendar's.
+function sessionMinutes(title, inPerson, calendarMinutes) {
+  const t = SESSION_TYPES.find((x) => x.match.test(String(title || '')));
+  if (t) return !inPerson && t.virtualMinutes ? t.virtualMinutes : t.minutes;
+  return calendarMinutes > 0 ? Math.round(calendarMinutes) : null;
+}
+
+function prettyLength(min) {
+  if (!min) return '';
+  if (min < 60) return `${min} minutes`;
+  const h = Math.round((min / 60) * 2) / 2;
+  return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+}
+
+// ---------- seasonal shop windows ----------
+// Windows are month-day pairs ("03-01" to "04-30"). Returns the open season, or null.
+function openSeason(onDate, win) {
+  const md = onDate.slice(5);
+  for (const season of ['spring', 'fall']) {
+    const from = win[`${season}_start`];
+    const to = win[`${season}_end`];
+    if (!/^\d\d-\d\d$/.test(from || '') || !/^\d\d-\d\d$/.test(to || '')) continue;
+    if (md >= from && md <= to) {
+      const y = onDate.slice(0, 4);
+      return { season, start: `${y}-${from}`, end: `${y}-${to}` };
+    }
+  }
+  return null;
+}
+
+// Transformation clients count as graduates about six weeks after they start.
+
+// Which seasonal shop nudge a client should see on a date, if any:
+// 'evolution' (use one of hers), 'graduate' (book the standalone shop) or null.
+function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
+  const open = openSeason(onDate, win);
+  if (!open) return null;
+  const lvl = LEVELS[client.level];
+  if (!lvl) return null;
+  const ended = client.end_date && onDate > client.end_date;
+  if (lvl.evolution && !ended) {
+    if (client.payment_status === 'paused' || (client.start_date && onDate < client.start_date)) return null;
+    if (usedThisSeason > 0 || seasonalLeft <= 0) return null;
+    return { kind: 'evolution', ...open };
+  }
+  const graduated = ended || isGraduate(client, onDate);
+  return graduated ? { kind: 'graduate', ...open } : null;
+}
+
+// ---------- picks to review ----------
+// Once Michelle marks picks ready, the client has 24 hours to mark each piece in Hue & Stripe.
+const PICKS_HOURS = 24;
+const REVIEW_PICKS_KINDS = ['Seasonal shop', 'The Update', 'Shopping day'];
+function requestLabel(r) {
+  if (r.kind === 'mini_shop') return 'Mini shop';
+  if (r.kind === 'review_picks') return (r.details && r.details.label) || 'Shopping';
+  return 'Occasion Styling';
+}
+const picksDeadline = (readyAt) => (readyAt ? new Date(new Date(readyAt).getTime() + PICKS_HOURS * 3600 * 1000) : null);
+
+// ---------- after-session offer ----------
+// The newest ended session that matches the offer's title words (comma separated; empty means
+// any session), and the last day the offer is good for. Null when nothing qualifies.
+function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
+  if (set.after_offer_on !== 'on' || !set.after_offer_url) return null;
+  const days = Math.min(60, Math.max(1, parseInt(set.after_offer_days, 10) || 7));
+  const words = String(set.after_offer_match || '').split(',').map((w) => w.trim().toLowerCase()).filter(Boolean);
+  for (const x of pastSessions) {
+    if (x.noAppt) continue;
+    if (words.length && !words.some((w) => String(x.title).toLowerCase().includes(w))) continue;
+    const sessionDay = x.end.toLocaleDateString('en-CA', { timeZone: tz });
+    const lastDay = addDays(sessionDay, days);
+    if (onDate > lastDay) return null; // the newest match has expired, so older ones have too
+    return { session: x, lastDay };
+  }
+  return null;
+}
+
+// ---------- next steps after a package ----------
+const RENEW_WINDOW_DAYS = 60;
+
+// What a client sees about her next step: { renew, evolution, more } flags.
+// renew: Evolution client in the last 60 days of her year or up to 60 days after it ends.
+// evolution: a Transformation graduate. more: anyone who has finished a package.
+// show_evolution is Michelle's switch on each client: when it is off, she never sees The Evolution
+// (a first year or a renewal). The Evolution appears for a graduate once her Style Bible is in
+// My Documents (bible_on), or once her Voxer weeks are over, whichever comes first.
+function nextSteps(client, onDate) {
+  const lvl = LEVELS[client.level];
+  if (!lvl) return { renew: false, evolution: false, more: false };
+  const suggest = client.show_evolution !== false;
+  if (lvl.evolution) {
+    if (!client.end_date) return { renew: false, evolution: false, more: false };
+    const toEnd = daysBetween(onDate, client.end_date);
+    const ended = onDate > client.end_date;
+    return { renew: suggest && toEnd <= RENEW_WINDOW_DAYS && toEnd >= -RENEW_WINDOW_DAYS, evolution: false, more: ended };
+  }
+  const graduated = isGraduate(client, onDate);
+  const ready = Boolean(client.bible_on) || !voxerOpen(client, onDate);
+  return { renew: false, evolution: suggest && graduated && ready, more: graduated, voxerUntil: voxerUntil(client) };
+}
+
 module.exports = {
+  CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
+  JOURNEY, transformationJourney, startHereDue, anniversaryDue,
+  nextSteps, RENEW_WINDOW_DAYS,
+  afterSessionOffer,
+  openSeason, seasonalNudge,
+  wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_BIBLE_DAYS, VOXER_NO_BIBLE_DAYS, WARDROBE_FALLBACK_DAYS,
+  picksDeadline, PICKS_HOURS, REVIEW_PICKS_KINDS, requestLabel,
+  SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
   addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,
   federalHolidays, isBusinessDay, addBusinessDays, allowances, requestBlock, occasionCheck,

@@ -1,8 +1,10 @@
 const crypto = require('crypto');
-const { q, clientByEmail } = require('./db');
+const { q, clientByEmail, clientById } = require('./db');
 const { send } = require('./email');
 
 const COOKIE = 'mgs_session';
+const VIEW_COOKIE = 'mgs_view'; // Michelle looking at a client's app as the client sees it
+const VIEW_HOURS = 2;
 const SESSION_DAYS = 120;
 const LINK_MINUTES = 30;
 
@@ -35,7 +37,23 @@ function setSession(res, email) {
   res.setHeader('Set-Cookie', `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`);
 }
 function clearSession(res) {
-  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`, `${VIEW_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`]);
+}
+function setView(res, clientId) {
+  const payload = `${Number(clientId)}:${Date.now() + VIEW_HOURS * 3600000}`;
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${VIEW_COOKIE}=${payload}.${sign('view:' + payload)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${VIEW_HOURS * 3600}${secure}`);
+}
+function clearView(res) {
+  res.setHeader('Set-Cookie', `${VIEW_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+function readView(raw) {
+  if (!raw || !raw.includes('.')) return null;
+  const [payload, sig] = raw.split('.');
+  const good = Buffer.from(sign('view:' + payload));
+  if (!sig || Buffer.from(sig).length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), good)) return null;
+  const [id, exp] = payload.split(':').map(Number);
+  return exp > Date.now() ? id : null;
 }
 
 // Loads req.email, req.member (the signed-in client) and req.isAdmin from the session cookie.
@@ -52,6 +70,11 @@ async function loadUser(req, res, next) {
           req.email = email;
           req.isAdmin = isAdminEmail(email);
           req.member = await clientByEmail(email);
+          const viewId = req.isAdmin ? readView(readCookies(req)[VIEW_COOKIE]) : null;
+          if (viewId) {
+            const viewed = await clientById(viewId);
+            if (viewed) { req.member = viewed; req.previewing = true; }
+          }
         }
       }
     }
@@ -94,4 +117,7 @@ async function useToken(token) {
   return rows[0] ? rows[0].email : null;
 }
 
-module.exports = { loadUser, setSession, clearSession, sendSignInLink, useToken, isAdminEmail };
+// A private address for Michelle's to-do calendar feed. Changing SESSION_SECRET changes it.
+const feedToken = () => sign('calendar-feed').slice(0, 40);
+
+module.exports = { feedToken, loadUser, setSession, clearSession, setView, clearView, sendSignInLink, useToken, isAdminEmail };

@@ -6,7 +6,7 @@ const SCROLL = `<svg class="orn" viewBox="0 0 150 18" aria-hidden="true"><g fill
 
 function layout({ title, body, user, admin = false, wide = false }) {
   const nav = user && user.email
-    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.member ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
+    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.member && user.isAdmin ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
     : '';
   return `<!DOCTYPE html>
 <html lang="en">
@@ -16,8 +16,8 @@ function layout({ title, body, user, admin = false, wide = false }) {
 <title>${esc(title)} · Michelle Glass Styling</title>
 <meta name="theme-color" content="#FAF7F2">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MGS">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -26,6 +26,7 @@ function layout({ title, body, user, admin = false, wide = false }) {
 </head>
 <body class="${admin ? 'admin' : ''}">
 <header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}${nav}</header>
+${user && user.previewing ? `<div class="preview-bar">You are viewing ${esc(user.member.name)}'s app as she sees it. <form method="post" action="/admin/view/stop"><button class="linkbtn">Back to admin</button></form></div>` : ''}
 <main class="${wide ? 'wide' : ''}">${body}</main>
 </body>
 </html>`;
@@ -34,4 +35,25 @@ function layout({ title, body, user, admin = false, wide = false }) {
 const sec = (t) => `<h2 class="sec"><span>${esc(t)}</span></h2>`;
 const flash = (msg, kind = 'ok') => (msg ? `<div class="flash ${kind}">${esc(msg)}</div>` : '');
 
-module.exports = { esc, layout, sec, flash };
+// "Tuesday, January 12 at 2:00 PM EST" in the app's time zone.
+function sessionWhen(start) {
+  const tz = process.env.APP_TIMEZONE || 'America/New_York';
+  const day = start.toLocaleDateString('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' });
+  const time = start.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  return `${day} at ${time}`;
+}
+const isWardrobe = (title) => /wardrobe/i.test(String(title || ''));
+
+// "About 3 hours, in person" or "About 1 hour, on Zoom".
+function sessionHow(x) {
+  if (x.noAppt) return 'Shopping day, nothing for her to attend';
+  const R = require('./rules');
+  const length = R.prettyLength(R.sessionMinutes(x.title, x.inPerson, (x.end - x.start) / 60000));
+  // Michelle's sessions are in person or on Zoom.
+  const where = x.inPerson ? 'in person' : 'on Zoom';
+  if (length && where) return `About ${length}, ${where}`;
+  if (length) return `About ${length}`;
+  return where ? where[0].toUpperCase() + where.slice(1) : '';
+}
+
+module.exports = { sessionWhen, sessionHow, isWardrobe, esc, layout, sec, flash };

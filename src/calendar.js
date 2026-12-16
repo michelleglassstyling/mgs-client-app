@@ -6,7 +6,7 @@
 const R = require('./rules');
 
 const REFRESH_MS = 30 * 60 * 1000;
-const state = { days: new Map(), fetchedAt: null, error: null };
+const state = { days: new Map(), sessions: [], fetchedAt: null, error: null };
 
 function unfold(text) {
   return String(text).replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
@@ -14,6 +14,80 @@ function unfold(text) {
 
 function unescapeText(v) {
   return v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+}
+
+// The fields of one VEVENT. Repeated ATTENDEE lines are gathered into fields.attendees.
+function readFields(body) {
+  const fields = { attendees: [] };
+  for (const line of body.split('\n')) {
+    const m = line.match(/^([A-Z-]+)((?:;[^:]*)?):(.*)$/);
+    if (!m) continue;
+    if (m[1] === 'ATTENDEE') {
+      const email = (m[3].match(/mailto:(.+)$/i) || [])[1];
+      const declined = /PARTSTAT=DECLINED/i.test(m[2]);
+      if (email && !declined) fields.attendees.push(email.trim().toLowerCase());
+    } else if (!(m[1] in fields)) fields[m[1]] = { params: m[2], value: m[3] };
+  }
+  return fields;
+}
+
+// A wall-clock time in a time zone -> the real moment (Date).
+function zonedToDate(y, mo, d, h, mi, tz) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const p = Object.fromEntries(f.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const asIfUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return new Date(guess - (asIfUtc - guess));
+}
+
+// A DTSTART or DTEND line -> Date, or null for all-day values.
+function toMoment(field, tz) {
+  if (!field) return null;
+  const v = field.value.trim();
+  if (/VALUE=DATE(;|$)/i.test(field.params) || /^\d{8}$/.test(v)) return null;
+  const n = (a, b) => Number(v.slice(a, b));
+  if (v.endsWith('Z')) return new Date(Date.UTC(n(0, 4), n(4, 6) - 1, n(6, 8), n(9, 11), n(11, 13), n(13, 15)));
+  const zone = (field.params.match(/TZID=([^;:]+)/i) || [])[1];
+  let use = tz;
+  try { if (zone) { new Intl.DateTimeFormat('en-US', { timeZone: zone }); use = zone; } } catch { /* unknown zone: use the app's */ }
+  return zonedToDate(n(0, 4), n(4, 6), n(6, 8), n(9, 11), n(11, 13), use);
+}
+
+const URL_RE = /https:\/\/[^\s<>"\\]+/i;
+
+// Client sessions: timed events with at least one guest, as
+// [{ start, end, title, link, guests: [emails] }], sorted by start.
+function parseIcsSessions(text) {
+  const out = [];
+  for (const block of unfold(text).split('BEGIN:VEVENT').slice(1)) {
+    const fields = readFields(block.split('END:VEVENT')[0]);
+    if (!fields.DTSTART || !fields.attendees.length) continue;
+    if (fields.STATUS && /CANCELLED/i.test(fields.STATUS.value)) continue;
+    const tz = process.env.APP_TIMEZONE || 'America/New_York';
+    const start = toMoment(fields.DTSTART, tz);
+    if (!start || Number.isNaN(start.getTime())) continue;
+    const end = toMoment(fields.DTEND, tz) || new Date(start.getTime() + 60 * 60 * 1000);
+    const location = fields.LOCATION ? unescapeText(fields.LOCATION.value) : '';
+    // A location with words that are not a web address means she meets Michelle in person.
+    const place = location.replace(new RegExp(URL_RE.source, 'gi'), '').replace(/^[\s,;]+|[\s,;]+$/g, '');
+    const inPerson = place.length > 0;
+    // Michelle meets on Zoom, never Google Meet: only a Zoom link becomes the Join button.
+    const linkSource = [fields.LOCATION, fields['X-GOOGLE-CONFERENCE'], fields.DESCRIPTION].map((f) => (f ? f.value : '')).join(' ');
+    const zoom = (linkSource.match(/https:\/\/[a-z0-9.-]*zoom\.us\/[^\s<>"\\]+/i) || [''])[0];
+    const link = inPerson ? '' : zoom;
+    const title = fields.SUMMARY ? unescapeText(fields.SUMMARY.value) : 'Session with Michelle';
+    out.push({
+      start, end,
+      title,
+      // "NO APPOINTMENT - Shopping": Michelle is out shopping for her, nothing to attend.
+      noAppt: /no\s*appointment/i.test(title),
+      link,
+      inPerson,
+      place,
+      guests: fields.attendees,
+    });
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 const calendarUrl = () => process.env.GOOGLE_CALENDAR_URL || process.env.DAYS_OFF_CALENDAR_URL || '';
@@ -50,11 +124,7 @@ function parseIcsDays(text, tz = 'America/New_York', hours = workday()) {
   const blocks = unfold(text).split('BEGIN:VEVENT').slice(1);
   for (const block of blocks) {
     const body = block.split('END:VEVENT')[0];
-    const fields = {};
-    for (const line of body.split('\n')) {
-      const m = line.match(/^([A-Z-]+)((?:;[^:]*)?):(.*)$/);
-      if (m && !(m[1] in fields)) fields[m[1]] = { params: m[2], value: m[3] };
-    }
+    const fields = readFields(body);
     if (!fields.DTSTART) continue;
     if (fields.STATUS && /CANCELLED/i.test(fields.STATUS.value)) continue;
     if (fields.TRANSP && /TRANSPARENT/i.test(fields.TRANSP.value)) continue; // marked Free
@@ -89,6 +159,7 @@ async function refresh() {
       if (!days.has(day)) days.set(day, note);
     }
     state.days = days;
+    state.sessions = parseIcsSessions(text);
     state.fetchedAt = new Date();
     state.error = null;
   } catch (err) {
@@ -104,6 +175,19 @@ function startCalendar() {
 }
 
 function calendarDays() { return state.days; }
+
+// Upcoming sessions where this email is a guest (sessions that ended over an hour ago drop off).
+function sessionsFor(email, now = new Date()) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return [];
+  return state.sessions.filter((x) => x.guests.includes(e) && x.end.getTime() > now.getTime() - 60 * 60 * 1000);
+}
+// Sessions with this guest that have already ended, newest first.
+function pastSessionsFor(email, now = new Date()) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return [];
+  return state.sessions.filter((x) => x.guests.includes(e) && x.end.getTime() <= now.getTime()).reverse();
+}
 function calendarStatus() { return { connected: Boolean(calendarUrl()), fetchedAt: state.fetchedAt, error: state.error }; }
 
-module.exports = { parseIcsDays, startCalendar, refresh, calendarDays, calendarStatus };
+module.exports = { parseIcsDays, parseIcsSessions, sessionsFor, pastSessionsFor, startCalendar, refresh, calendarDays, calendarStatus };
