@@ -268,16 +268,16 @@ router.get('/days-off', async (req, res, next) => {
 
     let calHtml;
     if (!cal.connected) {
-      calHtml = `<p class="small">Not connected yet. Once it is, every event you put on your "Days off" Google Calendar is skipped here automatically.</p>`;
+      calHtml = `<p class="small">Not connected yet. Once it is, the app reads your Google Calendar and treats any day you are booked Busy all day, or for your whole workday, as a day off.</p>`;
     } else if (cal.error && !cal.fetchedAt) {
       calHtml = `<div class="flash warn">The app could not read your Google Calendar yet (${esc(cal.error)}). Check that the address in Railway is the secret address in iCal format.</div>`;
     } else {
-      calHtml = `<p class="small">Checked every 30 minutes${cal.fetchedAt ? `, last at ${esc(cal.fetchedAt.toLocaleTimeString('en-US', { timeZone: process.env.APP_TIMEZONE || 'America/New_York', hour: 'numeric', minute: '2-digit' }))}` : ''}. To change these, edit your Google Calendar.</p>`
+      calHtml = `<p class="small">Checked every 30 minutes${cal.fetchedAt ? `, last at ${esc(cal.fetchedAt.toLocaleTimeString('en-US', { timeZone: process.env.APP_TIMEZONE || 'America/New_York', hour: 'numeric', minute: '2-digit' }))}` : ''}. These are the days your calendar shows you as Busy all day or for your whole workday. Events marked Free and shorter appointments are left alone. To change them, edit your Google Calendar.</p>`
         + (calDays.length ? `<div class="tablewrap"><table><tbody>${groupDays(calDays).map((g) => `<tr><td>${esc(span(g))}</td><td>${esc(g.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="small">No upcoming days off on that calendar.</p>');
     }
 
     res.send(page(req, 'Days off', `<a class="back" href="/admin">Back</a><h1>Days off</h1>${flash(req.query.msg)}
-      <p>Weekends, US federal holidays, your Google Calendar days off and the days you add here are all skipped when the app counts your 5 business days for mini shop picks.</p>
+      <p>Weekends, US federal holidays, the full days blocked on your Google Calendar and the days you add here are all skipped when the app counts your 5 business days for mini shop picks.</p>
       ${sec('From your Google Calendar')}
       ${calHtml}
       ${sec('Add days off here')}
