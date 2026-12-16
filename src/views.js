@@ -5,8 +5,8 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const SCROLL = `<svg class="orn" viewBox="0 0 150 18" aria-hidden="true"><g fill="none" stroke="#D4AF37" stroke-width="1.1"><path d="M75 3l5 6-5 6-5-6z"/><path d="M69 9H40C30 9 25 3 30 1.5 34 .5 36 5 32 6M81 9h29c10 0 15-6 10-7.5-4-1-6 3.5-2 4.5"/><path d="M68 9c-4-5-10-5-12-1M68 9c-4 5-10 5-12 1M82 9c4-5 10-5 12-1M82 9c4 5 10 5 12 1"/><path d="M20 9h6M124 9h6"/></g><circle cx="75" cy="9" r="1.3" fill="#D4AF37"/></svg>`;
 
 function layout({ title, body, user, admin = false, wide = false }) {
-  const nav = user
-    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.client ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
+  const nav = user && user.email
+    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.member ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
     : '';
   return `<!DOCTYPE html>
 <html lang="en">

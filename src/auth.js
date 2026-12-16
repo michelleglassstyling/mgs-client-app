@@ -38,7 +38,8 @@ function clearSession(res) {
   res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-// Loads req.email, req.client and req.isAdmin from the session cookie.
+// Loads req.email, req.member (the signed-in client) and req.isAdmin from the session cookie.
+// Never name it req.client: Node already uses req.client for the network connection, so it is always set.
 async function loadUser(req, res, next) {
   try {
     const raw = readCookies(req)[COOKIE];
@@ -50,7 +51,7 @@ async function loadUser(req, res, next) {
         if (exp > Date.now()) {
           req.email = email;
           req.isAdmin = isAdminEmail(email);
-          req.client = await clientByEmail(email);
+          req.member = await clientByEmail(email);
         }
       }
     }
