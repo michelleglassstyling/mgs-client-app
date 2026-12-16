@@ -287,6 +287,16 @@ router.post('/referrals/:id/delivered', async (req, res, next) => {
 router.get('/settings', async (req, res, next) => {
   try {
     const set = await referrals.getSettings();
+    const { rows: offers } = await db.q('SELECT * FROM offers ORDER BY position, id');
+    const offerRow = (o) => `<fieldset class="offer-row"><legend>${o.id ? esc(o.name) : 'Add a new offer'}</legend>
+      <input type="hidden" name="offer_id" value="${esc(o.id)}">
+      <label>Name<input name="offer_name" value="${esc(o.name)}"></label>
+      <label>Order<input name="offer_position" type="number" min="1" max="99" value="${esc(o.position)}"></label>
+      <label class="full">What it is<textarea name="offer_description" rows="2">${esc(o.description || '')}</textarea></label>
+      <label class="full">Link<input name="offer_url" value="${esc(o.url || '')}" placeholder="https://"></label>
+      <label>Show<select name="offer_active"><option value="yes" ${o.active ? 'selected' : ''}>Yes</option><option value="no" ${o.active ? '' : 'selected'}>No</option></select></label>
+      ${o.id ? `<label class="check"><input type="checkbox" name="offer_remove" value="${esc(o.id)}"> Remove this offer</label>` : '<span></span>'}
+    </fieldset>`;
     const field = (key, label, rows, hint) => `<label class="full">${esc(label)}${rows
       ? `<textarea name="${key}" rows="${rows}">${esc(set[key])}</textarea>`
       : `<input name="${key}" value="${esc(set[key])}" placeholder="https://">`}${hint ? `<span class="small">${esc(hint)}</span>` : ''}</label>`;
@@ -308,6 +318,12 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
         <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h2 class="full">After a package ends</h2>
+        <p class="full small">The app shows these on its own. Evolution clients see a renewal note from 60 days before their year ends until 60 days after. Transformation graduates see The Evolution six weeks after they start. Once a package is finished, both see your other offers below.</p>
+        ${field('renew_url', 'Link to renew The Evolution', 0, 'Optional. Leave empty and the renewal note asks her to Voxer you, or to book a call once her year has ended.')}
+        <h2 class="full">More ways to work with me</h2>
+        <p class="full small">Clients who have finished a package see these, in this order. An offer shows only when it has a link and Show is set to Yes. Fill in the empty row at the bottom to add a new one.</p>
+        <div class="full offers-edit">${offers.map((o) => offerRow(o)).join('')}${offerRow({ id: '', name: '', description: '', url: '', active: true, position: offers.length + 1 })}</div>
         <h2 class="full">After-session offer</h2>
         <p class="full small">Set this once. After a matching session on your Google Calendar, the client sees this offer in her app until her own deadline, counted from her session date. You never send it by hand.</p>
         <label class="full">Show the offer<select name="after_offer_on"><option value="off" ${set.after_offer_on !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.after_offer_on === 'on' ? 'selected' : ''}>On</option></select></label>
@@ -336,9 +352,34 @@ router.post('/settings', async (req, res, next) => {
       values[k] = v;
     }
     await referrals.saveSettings(values);
+    await saveOffers(req.body);
     res.redirect('/admin/settings?msg=' + encodeURIComponent('Saved.'));
   } catch (err) { next(err); }
 });
+
+// The offers editor sends one value per row for each field, in the same order.
+async function saveOffers(body) {
+  const list = (k) => [].concat(body[k] === undefined ? [] : body[k]).map((v) => String(v || '').trim());
+  const ids = list('offer_id');
+  if (!ids.length) return;
+  const names = list('offer_name'), descs = list('offer_description'), urls = list('offer_url'), pos = list('offer_position'), act = list('offer_active');
+  const remove = new Set(list('offer_remove'));
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    const name = (names[i] || '').slice(0, 80);
+    let url = urls[i] || '';
+    if (url && !/^https:\/\//i.test(url)) url = '';
+    const position = Math.min(99, Math.max(1, parseInt(pos[i], 10) || i + 1));
+    const active = act[i] !== 'no';
+    const description = (descs[i] || '').slice(0, 600) || null;
+    if (id) {
+      if (remove.has(id)) await db.q('DELETE FROM offers WHERE id=$1', [id]);
+      else if (name) await db.q('UPDATE offers SET name=$2, description=$3, url=$4, active=$5, position=$6 WHERE id=$1', [id, name, description, url || null, active, position]);
+    } else if (name) {
+      await db.q('INSERT INTO offers (name, description, url, active, position) VALUES ($1,$2,$3,$4,$5)', [name, description, url || null, active, position]);
+    }
+  }
+}
 
 // ---------- days off ----------
 // Consecutive days with the same note show as one row, like "Dec 22 to Jan 2".

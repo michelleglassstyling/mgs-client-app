@@ -83,3 +83,15 @@ test('after-session offer: matching sessions, deadline from the session date', (
   assert.strictEqual(R.afterSessionOffer(past, { ...set, after_offer_url: '' }, '2027-01-12'), null);
   assert.strictEqual(R.afterSessionOffer([], set, '2027-01-12'), null);
 });
+
+test('next steps: renew near the end of an Evolution year, Evolution and more offers for graduates', () => {
+  const R = require('../src/rules');
+  const evo = { level: 'evolution_grad', start_date: '2026-03-01', end_date: '2027-03-01' };
+  assert.deepStrictEqual(R.nextSteps(evo, '2026-12-01'), { renew: false, evolution: false, more: false });
+  assert.deepStrictEqual(R.nextSteps(evo, '2027-01-15'), { renew: true, evolution: false, more: false });
+  assert.deepStrictEqual(R.nextSteps(evo, '2027-03-20'), { renew: true, evolution: false, more: true });
+  assert.deepStrictEqual(R.nextSteps(evo, '2027-06-01'), { renew: false, evolution: false, more: true });
+  const tr = { level: 'transformation', start_date: '2027-01-01' };
+  assert.deepStrictEqual(R.nextSteps(tr, '2027-01-20'), { renew: false, evolution: false, more: false });
+  assert.deepStrictEqual(R.nextSteps(tr, '2027-02-15'), { renew: false, evolution: true, more: true });
+});

@@ -88,6 +88,30 @@ CREATE TABLE IF NOT EXISTS nudges_sent (
   PRIMARY KEY (client_id, key)
 );
 
+-- Offers shown to clients who have finished The Transformation or The Evolution.
+-- Each shows only once it has a link and is switched on.
+CREATE TABLE IF NOT EXISTS offers (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  url TEXT,
+  active BOOLEAN NOT NULL DEFAULT true,
+  position INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO offers (name, description, url, position)
+SELECT * FROM (VALUES
+  ('The Update', 'A deeper seasonal refresh for Spring or Fall. We look at what needs to shift, shop with purpose and make everything work together for the season ahead.', 'https://www.michelleglassstyling.com/update', 1),
+  ('The Travel Edit', 'Tell me where you are going and what is on the itinerary, and I will build your packing plan for a trip of up to one week: the pieces to bring and the outfits they make for each day.', NULL, 2),
+  ('The Glam', 'One-on-one styling for a photo shoot, a speaking engagement or a big event, so you walk in prepared and focused on the moment instead of your outfit.', 'https://www.michelleglassstyling.com/glam', 3),
+  ('The Brand Edit', 'We style what you already own so your wardrobe carries your brand clearly across photos, content and every professional setting.', 'https://www.michelleglassstyling.com/branding', 4),
+  ('The Brand Elevation', 'Brand looks built from your closet, plus new pieces where you need them, for the moment your role grows and your image needs more range.', 'https://www.michelleglassstyling.com/branding', 5),
+  ('The Front Row', 'Your year-round style advisory board: every digital program, plus quarterly one-to-one calls with me and looks styled for you after each one.', 'https://www.michelleglassstyling.com/the-front-row', 6),
+  ('The Style Lab', 'Learn how to build outfits through four lenses, form, line, dimension and finish, with live calls for 90 days.', 'https://www.michelleglassstyling.com/style-lab', 7),
+  ('The Style Expansion', 'Six months of deeper learning and coaching on specific topics, from where to invest to accessorizing, in small live calls on Zoom.', 'https://www.michelleglassstyling.com/style-expansion', 8),
+  ('Elevae Activated', 'A year of ongoing support, where you bring your everyday style and life questions to me on monthly live calls.', 'https://www.michelleglassstyling.com/elevae-activated', 9)
+) AS seed(name, description, url, position)
+WHERE NOT EXISTS (SELECT 1 FROM offers);
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

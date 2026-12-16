@@ -6,7 +6,7 @@ const SCROLL = `<svg class="orn" viewBox="0 0 150 18" aria-hidden="true"><g fill
 
 function layout({ title, body, user, admin = false, wide = false }) {
   const nav = user && user.email
-    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.member ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
+    ? `<nav class="topnav">${user.isAdmin ? `<a href="/admin">Admin</a>` : ''}${user.member && user.isAdmin ? `<a href="/">My app</a>` : ''}<form method="post" action="/signout"><button class="linkbtn">Sign out</button></form></nav>`
     : '';
   return `<!DOCTYPE html>
 <html lang="en">

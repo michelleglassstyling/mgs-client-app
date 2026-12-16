@@ -240,7 +240,27 @@ function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
   return null;
 }
 
+// ---------- next steps after a package ----------
+const RENEW_WINDOW_DAYS = 60;
+
+// What a client sees about her next step: { renew, evolution, more } flags.
+// renew: Evolution client in the last 60 days of her year or up to 60 days after it ends.
+// evolution: a Transformation graduate. more: anyone who has finished a package.
+function nextSteps(client, onDate) {
+  const lvl = LEVELS[client.level];
+  if (!lvl) return { renew: false, evolution: false, more: false };
+  if (lvl.evolution) {
+    if (!client.end_date) return { renew: false, evolution: false, more: false };
+    const toEnd = daysBetween(onDate, client.end_date);
+    const ended = onDate > client.end_date;
+    return { renew: toEnd <= RENEW_WINDOW_DAYS && toEnd >= -RENEW_WINDOW_DAYS, evolution: false, more: ended };
+  }
+  const graduated = Boolean(client.start_date) && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
+  return { renew: false, evolution: graduated, more: graduated };
+}
+
 module.exports = {
+  nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
   openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,
   SESSION_TYPES, sessionMinutes, prettyLength,

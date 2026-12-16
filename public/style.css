@@ -134,3 +134,22 @@ tr:last-child td { border-bottom: 0; }
 .refs li .small { display: block; }
 .card.offer h3 { margin-top: 0; }
 .code { letter-spacing: .08em; }
+
+/* offers editor on Settings */
+.offers-edit { display: grid; gap: 16px; }
+.offer-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 14px; }
+.offer-row .full { grid-column: 1 / -1; }
+label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; align-self: end; min-height: 52px; }
+label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--deep-gold); }
+@media (max-width: 640px) { .offer-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* client tabs */
+.tabs { display: flex; justify-content: center; gap: 4px 28px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 4px 0 28px; padding: 0 4px; }
+.tabs a { font: 400 17px 'Playfair Display', Georgia, serif; letter-spacing: .02em; color: var(--soft); text-decoration: none; padding: 12px 2px 10px; min-height: 44px; display: inline-flex; align-items: center; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--gold); }
+@media (max-width: 640px) {
+  .tabs { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; gap: 22px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { flex: none; font-size: 16px; }
+}

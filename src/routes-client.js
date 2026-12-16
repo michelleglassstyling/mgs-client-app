@@ -108,44 +108,74 @@ function requestStatus(r) {
   return `Received. I will be in touch on Voxer about your ${r.details.type === 'event' ? 'event' : 'trip'} on ${esc(R.prettyShort(r.details.date))}.`;
 }
 
+// ---------- the client's tabs ----------
+// Each tab has its own address, so the phone's back button works and each one opens fast.
+async function tabsFor(c) {
+  const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
+  const tabs = [{ href: '/', label: 'Home' }];
+  if (calendar.calendarStatus().connected) tabs.push({ href: '/sessions', label: 'Sessions' });
+  if (lvl.evolution) tabs.push({ href: '/year', label: 'My Year' });
+  tabs.push({ href: '/refer', label: 'Refer a Friend' });
+  if (R.nextSteps(c, R.today()).more) {
+    const { rows: [n] } = await db.q("SELECT COUNT(*)::int AS n FROM offers WHERE active AND COALESCE(url,'') <> ''");
+    if (n.n) tabs.push({ href: '/work-with-me', label: 'Work With Me' });
+  }
+  return tabs;
+}
+
+async function clientPage(req, res, active, title, inner) {
+  const c = req.member;
+  const tabs = await tabsFor(c);
+  const nav = `<nav class="tabs" aria-label="Your app">${tabs.map((t) => `<a href="${t.href}"${t.href === active ? ' aria-current="page"' : ''}>${esc(t.label)}</a>`).join('')}</nav>`;
+  res.send(layout({ title, user: req, body: `<h1>Hello, ${esc(first(c.name))}</h1>${nav}${inner}` }));
+}
+
 router.get('/', requireClient, async (req, res, next) => {
   try {
     const c = req.member;
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
-    const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
-    let body = `<h1>Hello, ${esc(first(c.name))}</h1>`;
-
+    let body = '';
     if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
         <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
-      body += await afterOfferHtml(c);
-      body += await seasonalHtml(c);
-      body += sessionsHtml(c);
-      body += await referralHtml(req, c);
-      return res.send(layout({ title: 'Home', body, user: req }));
+    } else {
+      const t = R.today();
+      const ended = c.end_date && t > c.end_date;
+      const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
+      if (c.payment_status === 'paused') body += `<div class="flash warn">${blockMessage('paused', c)}</div>`;
+      body += `<section class="card lux status">
+        <p class="eyebrow">${esc(lvl.title)}${lvl.sub ? ` · ${esc(lvl.sub)}` : ''}</p>
+        <h2>${ended ? 'Your Evolution year is complete' : 'Your Evolution year'}</h2>
+        <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
+        ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
+      </section>
+      <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
     }
-
-    const used = await db.usedByItem(c.id);
-    const list = R.allowances(c.level, used);
-    const t = R.today();
-    const ended = c.end_date && t > c.end_date;
-    const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
-
-    if (c.payment_status === 'paused') body += `<div class="flash warn">${blockMessage('paused', c)}</div>`;
-
-    body += `<section class="card lux status">
-      <p class="eyebrow">${esc(lvl.title)}${lvl.sub ? ` · ${esc(lvl.sub)}` : ''}</p>
-      <h2>${ended ? 'Your Evolution year is complete' : 'Your Evolution year'}</h2>
-      <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
-      ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
-    </section>`;
-
+    const next = await nextStepsHtml(c);
+    body += next.top;
     body += await afterOfferHtml(c);
     body += await seasonalHtml(c);
-    body += sessionsHtml(c);
+    body += sessionsHtml(c, 1);
+    await clientPage(req, res, '/', 'Home', body);
+  } catch (err) { next(err); }
+});
 
-    body += sec('What you have left');
+router.get('/sessions', requireClient, async (req, res, next) => {
+  try {
+    await clientPage(req, res, '/sessions', 'Your sessions', sessionsHtml(req.member) || '<p class="small center">Your sessions will show up here soon.</p>');
+  } catch (err) { next(err); }
+});
+
+router.get('/year', requireClient, async (req, res, next) => {
+  try {
+    const c = req.member;
+    const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
+    if (!lvl.evolution) return res.redirect('/');
+    const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
+    const used = await db.usedByItem(c.id);
+    const list = R.allowances(c.level, used);
+    let body = sec('What you have left');
     body += `<section class="allow">${list.map((a) => `
       <div class="row">
         <div><strong>${esc(a.label)}</strong>${a.note ? `<span class="small">${esc(a.note)}</span>` : ''}</div>
@@ -156,22 +186,32 @@ router.get('/', requireClient, async (req, res, next) => {
       <div class="row inc"><div><strong>Voxer access</strong><span class="small">Weekdays until 4pm, all year</span></div><div class="count">Included</div></div>
       <p class="small">Everything in your year is yours to use by ${esc(R.prettyShort(c.end_date))}. Anything unused expires on that date.</p>
     </section>`;
-
     const mini = list.find((a) => a.key === 'mini_shop');
     const occ = list.find((a) => a.key === 'occasion');
     body += sec('Requests');
     body += `<div class="actions">
       <a class="btn" href="/mini-shop">Request a mini shop <span class="pill">${mini ? mini.left : 0} left</span></a>
       <a class="btn" href="/occasion">Request an Occasion Styling <span class="pill">${occ ? occ.left : 0} left</span></a>
-      ${hueBtn(c)}${voxerBtn()}
     </div>`;
-
     if (reqs.length) {
       body += sec('Your recent requests');
       body += reqs.map((r) => `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${esc(R.prettyShort(String(r.created_at.toISOString()).slice(0, 10)))}</span></div><p>${requestStatus(r)}</p></div>`).join('');
     }
-    body += await referralHtml(req, c);
-    res.send(layout({ title: 'Home', body, user: req }));
+    await clientPage(req, res, '/year', 'My Year', body);
+  } catch (err) { next(err); }
+});
+
+router.get('/refer', requireClient, async (req, res, next) => {
+  try {
+    await clientPage(req, res, '/refer', 'Refer a Friend', await referralHtml(req, req.member));
+  } catch (err) { next(err); }
+});
+
+router.get('/work-with-me', requireClient, async (req, res, next) => {
+  try {
+    const next2 = await nextStepsHtml(req.member);
+    if (!next2.bottom) return res.redirect('/');
+    await clientPage(req, res, '/work-with-me', 'Work With Me', next2.bottom);
   } catch (err) { next(err); }
 });
 
@@ -240,6 +280,38 @@ router.post('/r/:code', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ---------- next steps after a package ----------
+async function nextStepsHtml(c) {
+  const steps = R.nextSteps(c, R.today());
+  if (!steps.renew && !steps.evolution && !steps.more) return { top: '', bottom: '' };
+  const set = await referrals.getSettings();
+  let top = '';
+  if (steps.renew) {
+    const ended = R.today() > c.end_date;
+    const btn = set.renew_url
+      ? `<a class="btn" href="${esc(set.renew_url)}" target="_blank" rel="noopener">Renew The Evolution</a>`
+      : ended ? `<a class="btn" href="${esc(set.call_url)}" target="_blank" rel="noopener">Book a call with me</a>` : voxerBtn('Talk to me about another year', 'btn');
+    top = `<section class="card lux nudge"><p class="eyebrow">Your Evolution year</p><h2>Ready for another year together?</h2>
+      <p>Your Evolution year ${ended ? 'ended' : 'ends'} on ${esc(R.pretty(c.end_date))}. If you would like to keep going, you can renew for another year.</p>
+      <div class="actions">${btn}</div></section>`;
+  } else if (steps.evolution) {
+    const btn = set.evolution_url
+      ? `<a class="btn" href="${esc(set.evolution_url)}" target="_blank" rel="noopener">Learn about The Evolution</a>`
+      : `<a class="btn" href="${esc(set.call_url)}" target="_blank" rel="noopener">Book a call to talk about it</a>`;
+    top = `<section class="card lux nudge"><p class="eyebrow">Your next step</p><h2>The Evolution</h2>
+      <p>${esc(set.evolution_text)}</p><div class="actions">${btn}</div></section>`;
+  }
+  let bottom = '';
+  if (steps.more) {
+    const { rows } = await db.q("SELECT * FROM offers WHERE active AND COALESCE(url,'') <> '' ORDER BY position, id");
+    if (rows.length) {
+      bottom = sec('More ways to work with me') + rows.map((o) => `<div class="card offer"><h3>${esc(o.name)}</h3>${o.description ? `<p>${esc(o.description)}</p>` : ''}
+        <p><a class="btn ghost sm" href="${esc(o.url)}" target="_blank" rel="noopener">Learn more about ${esc(o.name)}</a></p></div>`).join('');
+    }
+  }
+  return { top, bottom };
+}
+
 // ---------- after-session offer ----------
 async function afterOfferHtml(c) {
   const set = await referrals.getSettings();
@@ -263,9 +335,9 @@ async function seasonalHtml(c) {
       <p>${Season} is the window for your seasonal shop, and it runs until ${esc(R.prettyShort(n.end))}. Send me a Voxer with what is coming up for you this season, and we will set a date.</p>
       <div class="actions">${voxerBtn('Plan my ' + n.season + ' shop', 'btn')}</div></section>`;
   }
-  return `<section class="card lux nudge"><p class="eyebrow">For Transformation graduates</p><h2>The ${Season} Seasonal Shop is open</h2>
-    <p>I'm putting together ${n.season} shops for my Transformation graduates until ${esc(R.prettyShort(n.end))}. If you would like one this season, grab your spot.</p>
-    <div class="actions"><a class="btn" href="${esc(set.seasonal_shop_url)}" target="_blank" rel="noopener">Book my ${n.season} shop</a></div></section>`;
+  return `<section class="card lux nudge"><p class="eyebrow">For Transformation graduates</p><h2>The Update is open for ${Season}</h2>
+    <p>The Update is my seasonal refresh, and I'm booking ${n.season} spots for my Transformation graduates until ${esc(R.prettyShort(n.end))}. If you would like one this season, grab your spot.</p>
+    <div class="actions"><a class="btn" href="${esc(set.seasonal_shop_url)}" target="_blank" rel="noopener">Book The Update</a></div></section>`;
 }
 
 // ---------- the client's own referral link ----------
@@ -290,10 +362,12 @@ async function referralHtml(req, c) {
 }
 
 // ---------- sessions from Michelle's Google Calendar ----------
-function sessionsHtml(c) {
+function sessionsHtml(c, limit) {
   if (!calendar.calendarStatus().connected) return '';
-  const list = calendar.sessionsFor(c.email);
-  let html = sec('Your sessions');
+  const all = calendar.sessionsFor(c.email);
+  if (limit && !all.length) return '';
+  const list = limit ? all.slice(0, limit) : all;
+  let html = sec(limit ? 'Coming up' : 'Your sessions');
   if (!list.length) return html + '<p class="small">Your next session will show up here as soon as it is on my calendar.</p>';
   html += list.map((x) => `<div class="card session">
     <div class="prow"><strong>${esc(x.title)}</strong></div>
@@ -305,12 +379,13 @@ function sessionsHtml(c) {
       ? 'Your wardrobe appointment is timed around your return windows, so it stays on the date we set together. If something urgent comes up, send me a Voxer and we will figure it out.'
       : 'If you need a different time, send me a Voxer and I will find another spot for you.'}</p>
   </div>`).join('');
+  if (limit && all.length > limit) html += `<p class="center"><a class="btn ghost sm" href="/sessions">See all your sessions</a></p>`;
   return html;
 }
 
 // ---------- mini shop ----------
 async function lockedPage(req, res, item, reason) {
-  return res.send(layout({ title: R.ITEM[item].short, user: req, body: `<a class="back" href="/">Back</a><section class="card lux center"><h1>${esc(R.ITEM[item].short)} request</h1><p>${blockMessage(reason, req.member, item)}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
+  return res.send(layout({ title: R.ITEM[item].short, user: req, body: `<a class="back" href="/year">Back</a><section class="card lux center"><h1>${esc(R.ITEM[item].short)} request</h1><p>${blockMessage(reason, req.member, item)}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
 }
 
 router.get('/mini-shop', requireClient, async (req, res, next) => {
@@ -320,7 +395,7 @@ router.get('/mini-shop', requireClient, async (req, res, next) => {
     const block = R.requestBlock(c, 'mini_shop', used);
     if (block) return lockedPage(req, res, 'mini_shop', block);
     const left = R.allowances(c.level, used).find((a) => a.key === 'mini_shop').left;
-    res.send(layout({ title: 'Mini shop', user: req, body: `<a class="back" href="/">Back</a>
+    res.send(layout({ title: 'Mini shop', user: req, body: `<a class="back" href="/year">Back</a>
       <h1>Request a mini shop</h1>
       <div class="flash ok">You have ${left} of 4 mini shops left this year. Sending this request uses one.</div>
       <p>Tell me what you need, and I will pull up to 10 picks for you in Hue &amp; Stripe within 5 business days.</p>
@@ -359,7 +434,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
       <p>Thank you. I will have up to 10 picks waiting in your Hue &amp; Stripe closet by <strong>${esc(R.pretty(due))}</strong>.</p>
       <p>Once they are there, please mark each one "order this" or "pass" within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
       <p>Want to talk it through? Send me a message on Voxer.</p>
-      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/">Back to home</a></div></section>` }));
+      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/year">Back to My Year</a></div></section>` }));
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
     next(err);
@@ -378,7 +453,7 @@ router.get('/occasion', requireClient, async (req, res, next) => {
     const left = R.allowances(c.level, used).find((a) => a.key === 'occasion').left;
     const t = R.today();
     const types = Object.entries(R.OCCASION_TYPES);
-    res.send(layout({ title: 'Occasion Styling', user: req, body: `<a class="back" href="/">Back</a>
+    res.send(layout({ title: 'Occasion Styling', user: req, body: `<a class="back" href="/year">Back</a>
       <h1>Request an Occasion Styling</h1>
       <div class="flash ok">You have ${left} of 2 Occasion Stylings left this year. Sending this request uses one.</div>
       <form method="post" action="/occasion" class="stack" id="occ">
@@ -447,7 +522,7 @@ router.post('/occasion', requireClient, async (req, res, next) => {
     res.send(layout({ title: 'Request sent', user: req, body: `<section class="card lux center">
       <h1>Your request is in</h1>
       <p>Thank you. I have your ${type === 'event' ? 'event' : 'trip'} on <strong>${esc(R.pretty(date))}</strong>, and I will reach out on Voxer to talk through the details.</p>
-      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/">Back to home</a></div></section>` }));
+      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/year">Back to My Year</a></div></section>` }));
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
     try { conn.release(); } catch (_) { /* already released */ }

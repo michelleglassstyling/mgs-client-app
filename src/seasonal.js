@@ -29,8 +29,8 @@ function emailFor(client, nudge, set, voxerUrl) {
     };
   }
   return {
-    subject: `The ${season === 'spring' ? 'Spring' : 'Fall'} Seasonal Shop is open`,
-    text: `Hi ${first(client.name)},\n\nI am putting together ${season} shops for my Transformation graduates. If you would like one this season, you can grab your spot here:\n\n${set.seasonal_shop_url}\n\nWith love,\nMichelle`,
+    subject: `The Update is open for ${season === 'spring' ? 'Spring' : 'Fall'}`,
+    text: `Hi ${first(client.name)},\n\nThe Update, my seasonal refresh, is open, and I am booking ${season} spots for my Transformation graduates. If you would like one this season, you can grab your spot here:\n\n${set.seasonal_shop_url}\n\nWith love,\nMichelle`,
   };
 }
 
