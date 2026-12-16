@@ -4,6 +4,7 @@ const db = require('./db');
 const { layout, esc, sec, flash } = require('./views');
 const { sendSignInLink } = require('./auth');
 const { send } = require('./email');
+const calendar = require('./calendar');
 
 const router = express.Router();
 const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
@@ -244,17 +245,44 @@ router.post('/requests/:id/done', async (req, res, next) => {
 });
 
 // ---------- days off ----------
+// Consecutive days with the same note show as one row, like "Dec 22 to Jan 2".
+function groupDays(list) {
+  const groups = [];
+  for (const d of list) {
+    const g = groups[groups.length - 1];
+    if (g && R.addDays(g.to, 1) === d.day && (g.note || '') === (d.note || '')) g.to = d.day;
+    else groups.push({ from: d.day, to: d.day, note: d.note || '' });
+  }
+  return groups;
+}
+const span = (g) => (g.from === g.to ? R.pretty(g.from) : `${R.prettyShort(g.from)} to ${R.prettyShort(g.to)}`);
+
 router.get('/days-off', async (req, res, next) => {
   try {
-    const { rows } = await db.q('SELECT * FROM days_off WHERE day >= $1 ORDER BY day', [R.addDays(R.today(), -30)]);
     const t = R.today();
+    const { rows } = await db.q('SELECT * FROM days_off WHERE day >= $1 ORDER BY day', [R.addDays(t, -30)]);
     const y = Number(t.slice(0, 4));
     const fed = [...R.federalHolidays(y), ...R.federalHolidays(y + 1)].filter((h) => h.day >= t).slice(0, 11);
-    res.send(page(req, 'Days off', `<a class="back" href="/admin">Back</a><h1>Days off</h1>
-      <p>Weekends, US federal holidays and the days you add here are skipped when the app counts your 5 business days for mini shop picks.</p>
-      ${sec('Your days off')}
-      <form method="post" action="/admin/days-off" class="grid2"><label>Day<input type="date" name="day" required></label><label>Note<input name="note" placeholder="Vacation"></label><div class="full"><button class="btn">Add day off</button></div></form>
-      ${rows.length ? `<div class="tablewrap"><table><tbody>${rows.map((d) => `<tr><td>${esc(R.pretty(d.day))}</td><td>${esc(d.note || '')}</td><td><form method="post" action="/admin/days-off/${d.day}/delete"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">None added yet.</p>'}
+    const cal = calendar.calendarStatus();
+    const calDays = [...calendar.calendarDays().entries()].filter(([d]) => d >= t).sort().map(([day, note]) => ({ day, note }));
+
+    let calHtml;
+    if (!cal.connected) {
+      calHtml = `<p class="small">Not connected yet. Once it is, every event you put on your "Days off" Google Calendar is skipped here automatically.</p>`;
+    } else if (cal.error && !cal.fetchedAt) {
+      calHtml = `<div class="flash warn">The app could not read your Google Calendar yet (${esc(cal.error)}). Check that the address in Railway is the secret address in iCal format.</div>`;
+    } else {
+      calHtml = `<p class="small">Checked every 30 minutes${cal.fetchedAt ? `, last at ${esc(cal.fetchedAt.toLocaleTimeString('en-US', { timeZone: process.env.APP_TIMEZONE || 'America/New_York', hour: 'numeric', minute: '2-digit' }))}` : ''}. To change these, edit your Google Calendar.</p>`
+        + (calDays.length ? `<div class="tablewrap"><table><tbody>${groupDays(calDays).map((g) => `<tr><td>${esc(span(g))}</td><td>${esc(g.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="small">No upcoming days off on that calendar.</p>');
+    }
+
+    res.send(page(req, 'Days off', `<a class="back" href="/admin">Back</a><h1>Days off</h1>${flash(req.query.msg)}
+      <p>Weekends, US federal holidays, your Google Calendar days off and the days you add here are all skipped when the app counts your 5 business days for mini shop picks.</p>
+      ${sec('From your Google Calendar')}
+      ${calHtml}
+      ${sec('Add days off here')}
+      <form method="post" action="/admin/days-off" class="grid2"><label>First day<input type="date" name="from" required></label><label>Last day (leave empty for one day)<input type="date" name="to"></label><label class="full">Note<input name="note" placeholder="Vacation"></label><div class="full"><button class="btn">Add days off</button></div></form>
+      ${rows.length ? `<div class="tablewrap"><table><tbody>${groupDays(rows).map((g) => `<tr><td>${esc(span(g))}</td><td>${esc(g.note)}</td><td><form method="post" action="/admin/days-off/remove"><input type="hidden" name="from" value="${g.from}"><input type="hidden" name="to" value="${g.to}"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">None added yet.</p>'}
       ${sec('Federal holidays coming up')}
       <div class="tablewrap"><table><tbody>${fed.map((h) => `<tr><td>${esc(R.pretty(h.day))}</td><td>${esc(h.name)}</td></tr>`).join('')}</tbody></table></div>`));
   } catch (err) { next(err); }
@@ -262,14 +290,22 @@ router.get('/days-off', async (req, res, next) => {
 
 router.post('/days-off', async (req, res, next) => {
   try {
-    if (R.isValidDate(req.body.day)) await db.q('INSERT INTO days_off (day, note) VALUES ($1,$2) ON CONFLICT (day) DO UPDATE SET note=EXCLUDED.note', [req.body.day, String(req.body.note || '').trim() || null]);
+    const from = req.body.from || req.body.day;
+    const to = req.body.to || from;
+    if (!R.isValidDate(from) || !R.isValidDate(to) || to < from) return res.redirect('/admin/days-off?msg=' + encodeURIComponent('Please check the dates. The last day needs to be on or after the first day.'));
+    if (R.daysBetween(from, to) > 90) return res.redirect('/admin/days-off?msg=' + encodeURIComponent('Please add up to 90 days at a time.'));
+    const note = String(req.body.note || '').trim() || null;
+    for (let d = from; d <= to; d = R.addDays(d, 1)) {
+      await db.q('INSERT INTO days_off (day, note) VALUES ($1,$2) ON CONFLICT (day) DO UPDATE SET note=EXCLUDED.note', [d, note]);
+    }
     res.redirect('/admin/days-off');
   } catch (err) { next(err); }
 });
 
-router.post('/days-off/:day/delete', async (req, res, next) => {
+router.post('/days-off/remove', async (req, res, next) => {
   try {
-    if (R.isValidDate(req.params.day)) await db.q('DELETE FROM days_off WHERE day=$1', [req.params.day]);
+    const { from, to } = req.body;
+    if (R.isValidDate(from) && R.isValidDate(to)) await db.q('DELETE FROM days_off WHERE day BETWEEN $1 AND $2', [from, to]);
     res.redirect('/admin/days-off');
   } catch (err) { next(err); }
 });
