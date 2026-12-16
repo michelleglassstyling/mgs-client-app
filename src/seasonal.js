@@ -2,6 +2,7 @@
 // optional email once per client per season (Settings: "Email a reminder when each season opens").
 const db = require('./db');
 const R = require('./rules');
+const usage = require('./usage');
 const { send } = require('./email');
 const { getSettings } = require('./referrals');
 
@@ -13,9 +14,10 @@ async function nudgeFor(client, set, onDate = R.today()) {
   const { rows: [u] } = await db.q(
     "SELECT COALESCE(SUM(amount),0)::int AS n FROM usage WHERE client_id=$1 AND item='seasonal_shop' AND happened_on BETWEEN $2 AND $3",
     [client.id, open.start, open.end]);
-  const used = await db.usedByItem(client.id);
+  const fromCal = usage.calendarCount(client, 'seasonal_shop', open.start, open.end);
+  const used = await usage.usedFor(client);
   const left = (R.allowances(client.level, used).find((a) => a.key === 'seasonal_shop') || { left: 0 }).left;
-  const nudge = R.seasonalNudge(client, u.n, left, onDate, set);
+  const nudge = R.seasonalNudge(client, u.n + fromCal, left, onDate, set);
   if (nudge && nudge.kind === 'graduate' && !set.seasonal_shop_url) return null;
   return nudge;
 }

@@ -75,9 +75,12 @@ function parseIcsSessions(text) {
     const linkSource = [fields.LOCATION, fields['X-GOOGLE-CONFERENCE'], fields.DESCRIPTION].map((f) => (f ? f.value : '')).join(' ');
     const zoom = (linkSource.match(/https:\/\/[a-z0-9.-]*zoom\.us\/[^\s<>"\\]+/i) || [''])[0];
     const link = inPerson ? '' : zoom;
+    const title = fields.SUMMARY ? unescapeText(fields.SUMMARY.value) : 'Session with Michelle';
     out.push({
       start, end,
-      title: fields.SUMMARY ? unescapeText(fields.SUMMARY.value) : 'Session with Michelle',
+      title,
+      // "NO APPOINTMENT - Shopping": Michelle is out shopping for her, nothing to attend.
+      noAppt: /no\s*appointment/i.test(title),
       link,
       inPerson,
       place,

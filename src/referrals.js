@@ -22,6 +22,8 @@ const SETTING_DEFAULTS = {
   seasonal_shop_url: 'https://www.michelleglassstyling.com/update',
   season_emails: 'off',
   renew_url: '',
+  library_url: 'https://www.michelleglassstyling.com/login',
+  review_url: 'https://g.page/r/CYOZ5G4mlG0QEAI/review',
   after_offer_on: 'off',
   after_offer_match: '',
   after_offer_title: '',

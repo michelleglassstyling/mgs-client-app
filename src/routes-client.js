@@ -3,6 +3,7 @@ const R = require('./rules');
 const db = require('./db');
 const { layout, esc, sec, flash, sessionWhen, sessionHow, isWardrobe } = require('./views');
 const calendar = require('./calendar');
+const usage = require('./usage');
 const referrals = require('./referrals');
 const seasonal = require('./seasonal');
 const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
@@ -15,6 +16,10 @@ const first = (name) => String(name || '').trim().split(/\s+/)[0];
 
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
   return `<a class="${cls}" href="${esc(voxer())}" target="_blank" rel="noopener">${esc(label)}</a>`;
+}
+async function libraryBtn() {
+  const set = await referrals.getSettings();
+  return set.library_url ? `<a class="btn ghost" href="${esc(set.library_url)}" target="_blank" rel="noopener">Open my program library</a>` : '';
 }
 function hueBtn(client, label = 'Open my Hue & Stripe closet') {
   const url = client.hue_url || process.env.HUE_URL || '';
@@ -39,6 +44,10 @@ function blockMessage(reason, client, item) {
 }
 
 function requireClient(req, res, next) {
+  // Michelle previewing a client's app: she can look, but nothing she submits is saved.
+  if (req.previewing && (req.method !== 'GET' || req.path === '/review')) {
+    return res.send(layout({ title: 'Preview', user: req, body: `<section class="card lux center"><h1>This is a preview</h1><p>Nothing is sent or saved while you are viewing ${esc(first(req.member.name))}'s app.</p><a class="btn" href="/">Back to her app</a></section>` }));
+  }
   if (req.member) return next();
   if (req.isAdmin) return res.redirect('/admin');
   return res.redirect('/signin');
@@ -138,25 +147,26 @@ router.get('/', requireClient, async (req, res, next) => {
     if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
-        <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+        <div class="actions">${hueBtn(c)}${await libraryBtn()}${R.isGraduate(c, R.today()) ? '' : voxerBtn()}</div>`;
     } else {
       const t = R.today();
       const ended = c.end_date && t > c.end_date;
       const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
       if (c.payment_status === 'paused') body += `<div class="flash warn">${blockMessage('paused', c)}</div>`;
       body += `<section class="card lux status">
-        <p class="eyebrow">${esc(lvl.title)}${lvl.sub ? ` · ${esc(lvl.sub)}` : ''}</p>
+        <p class="eyebrow">${esc(lvl.title)}</p>
         <h2>${ended ? 'Your Evolution year is complete' : 'Your Evolution year'}</h2>
         <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
         ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
       </section>
-      <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      <div class="actions">${hueBtn(c)}${await libraryBtn()}${voxerBtn()}</div>`;
     }
     const next = await nextStepsHtml(c);
     body += next.top;
     body += await afterOfferHtml(c);
     body += await seasonalHtml(c);
     body += sessionsHtml(c, 1);
+    body += await reviewHtml(c);
     await clientPage(req, res, '/', 'Home', body);
   } catch (err) { next(err); }
 });
@@ -173,7 +183,7 @@ router.get('/year', requireClient, async (req, res, next) => {
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
     if (!lvl.evolution) return res.redirect('/');
     const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
-    const used = await db.usedByItem(c.id);
+    const used = await usage.usedFor(c);
     const list = R.allowances(c.level, used);
     let body = sec('What you have left');
     body += `<section class="allow">${list.map((a) => `
@@ -312,6 +322,34 @@ async function nextStepsHtml(c) {
   return { top, bottom };
 }
 
+// ---------- Google review ----------
+async function reviewHtml(c) {
+  const set = await referrals.getSettings();
+  if (!set.review_url || !R.reviewDue(c, R.today())) return '';
+  const { rows } = await db.q("SELECT 1 FROM nudges_sent WHERE client_id=$1 AND key='review'", [c.id]);
+  if (rows.length) return '';
+  return `<section class="card lux review"><p class="eyebrow">A small favor</p><h2>Would you share your story?</h2>
+    <p>When a woman is deciding whether to invest in herself, reading about another woman's experience is often what helps her take a chance on herself. If our time together made a difference for you, a few words in a Google review could be the encouragement she needs. It takes about two minutes, and I read every one.</p>
+    <div class="actions"><a class="btn" href="/review" target="_blank" rel="noopener">Write a Google review</a></div>
+    <form method="post" action="/review/done" class="center"><button class="linkbtn">I already left one</button></form></section>`;
+}
+
+const reviewDone = (c) => db.q("INSERT INTO nudges_sent (client_id, key) VALUES ($1, 'review') ON CONFLICT DO NOTHING", [c.id]);
+
+// Opening the review link counts as done, so the card does not keep asking.
+router.get('/review', requireClient, async (req, res, next) => {
+  try {
+    const set = await referrals.getSettings();
+    if (!set.review_url) return res.redirect('/');
+    await reviewDone(req.member);
+    res.redirect(set.review_url);
+  } catch (err) { next(err); }
+});
+
+router.post('/review/done', requireClient, async (req, res, next) => {
+  try { await reviewDone(req.member); res.redirect('/'); } catch (err) { next(err); }
+});
+
 // ---------- after-session offer ----------
 async function afterOfferHtml(c) {
   const set = await referrals.getSettings();
@@ -369,7 +407,11 @@ function sessionsHtml(c, limit) {
   const list = limit ? all.slice(0, limit) : all;
   let html = sec(limit ? 'Coming up' : 'Your sessions');
   if (!list.length) return html + '<p class="small">Your next session will show up here as soon as it is on my calendar.</p>';
-  html += list.map((x) => `<div class="card session">
+  html += list.map((x) => x.noAppt ? `<div class="card session shopping">
+    <div class="prow"><strong>Shopping day</strong></div>
+    <p class="dates">${esc(sessionWhen(x.start).replace(/ at .*/, ''))}</p>
+    <p>This is the day I shop for you. Keep your phone close, because I'll reach out if a store declines your card and we need to sort it out quickly.</p>
+  </div>` : `<div class="card session">
     <div class="prow"><strong>${esc(x.title)}</strong></div>
     <p class="dates">${esc(sessionWhen(x.start))}</p>
     ${sessionHow(x) ? `<p class="how">${esc(sessionHow(x))}</p>` : ''}
@@ -391,7 +433,7 @@ async function lockedPage(req, res, item, reason) {
 router.get('/mini-shop', requireClient, async (req, res, next) => {
   try {
     const c = req.member;
-    const used = await db.usedByItem(c.id);
+    const used = await usage.usedFor(c);
     const block = R.requestBlock(c, 'mini_shop', used);
     if (block) return lockedPage(req, res, 'mini_shop', block);
     const left = R.allowances(c.level, used).find((a) => a.key === 'mini_shop').left;
@@ -417,7 +459,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
     const details = { what: req.body.what, gap: req.body.gap, budget: req.body.budget, timing: req.body.timing, avoid: req.body.avoid };
     await conn.query('BEGIN');
     const { rows: [locked] } = await conn.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [c.id]);
-    const used = await db.usedByItem(c.id, conn);
+    const used = await usage.usedFor(c, conn);
     const block = R.requestBlock(locked, 'mini_shop', used);
     if (block || !String(details.what || '').trim()) {
       await conn.query('ROLLBACK');
@@ -447,7 +489,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
 router.get('/occasion', requireClient, async (req, res, next) => {
   try {
     const c = req.member;
-    const used = await db.usedByItem(c.id);
+    const used = await usage.usedFor(c);
     const block = R.requestBlock(c, 'occasion', used);
     if (block) return lockedPage(req, res, 'occasion', block);
     const left = R.allowances(c.level, used).find((a) => a.key === 'occasion').left;
@@ -505,7 +547,7 @@ router.post('/occasion', requireClient, async (req, res, next) => {
     }
     await conn.query('BEGIN');
     const { rows: [locked] } = await conn.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [c.id]);
-    const used = await db.usedByItem(c.id, conn);
+    const used = await usage.usedFor(c, conn);
     const block = R.requestBlock(locked, 'occasion', used);
     if (block) {
       await conn.query('ROLLBACK');

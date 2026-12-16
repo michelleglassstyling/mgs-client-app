@@ -25,7 +25,7 @@ test('observed holidays move off weekends', () => {
 
 test('allowances by level', () => {
   const sd = R.allowances('evolution_sd', { mini_shop: 3 });
-  assert.equal(sd.find((a) => a.key === 'style_development').total, 1);
+  assert.equal(sd.find((a) => a.key === 'style_development'), undefined);
   assert.equal(sd.find((a) => a.key === 'mini_shop').left, 1);
   const grad = R.allowances('evolution_grad', {});
   assert.equal(grad.find((a) => a.key === 'style_development'), undefined);
@@ -94,4 +94,25 @@ test('next steps: renew near the end of an Evolution year, Evolution and more of
   const tr = { level: 'transformation', start_date: '2027-01-01' };
   assert.deepStrictEqual(R.nextSteps(tr, '2027-01-20'), { renew: false, evolution: false, more: false });
   assert.deepStrictEqual(R.nextSteps(tr, '2027-02-15'), { renew: false, evolution: true, more: true });
+});
+
+test('calendar sessions count toward the Evolution year', () => {
+  const at = (iso, title) => ({ title, start: new Date(iso) });
+  const sessions = [
+    at('2027-03-10T15:00:00Z', 'Sarah W. Spring Seasonal Shop'),
+    at('2027-01-05T15:00:00Z', 'Closet edit with Sarah'),
+    at('2027-01-20T17:00:00Z', 'Quarterly look-ahead call'),
+    at('2026-11-01T15:00:00Z', 'Closet session'), // before her year started
+    at('2027-02-02T15:00:00Z', 'Coffee'),
+  ];
+  assert.deepEqual(R.calendarUsage(sessions, '2026-12-01', '2027-12-01'), { seasonal_shop: 1, closet_edit: 1, quarterly_call: 1 });
+  assert.equal(R.calendarItem('The Update: fall shop'), 'seasonal_shop');
+  assert.equal(R.calendarItem('Wardrobe appointment'), null);
+});
+
+test('review card timing', () => {
+  assert.equal(R.reviewDue({ level: 'transformation', start_date: '2026-10-01' }, '2026-11-11'), false);
+  assert.equal(R.reviewDue({ level: 'transformation', start_date: '2026-10-01' }, '2026-11-12'), true);
+  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01' }, '2027-05-31'), false);
+  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01' }, '2027-06-01'), true);
 });

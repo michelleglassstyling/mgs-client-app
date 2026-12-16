@@ -1,8 +1,9 @@
 const express = require('express');
 const R = require('./rules');
 const db = require('./db');
+const usage = require('./usage');
 const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
-const { sendSignInLink } = require('./auth');
+const { sendSignInLink, setView, clearView } = require('./auth');
 const { send } = require('./email');
 const calendar = require('./calendar');
 const referrals = require('./referrals');
@@ -59,6 +60,7 @@ router.get('/', async (req, res, next) => {
     const { rows: owed } = await db.q("SELECT f.*, c.name FROM referrals f JOIN clients c ON c.id=f.referrer_id WHERE f.reward='earned' ORDER BY f.earned_at");
     const usedMap = {};
     for (const u of used) (usedMap[u.client_id] ||= {})[u.item] = u.used;
+    for (const cl of clients) for (const [k, n] of Object.entries(usage.fromCalendar(cl))) (usedMap[cl.id] ||= {})[k] = ((usedMap[cl.id] || {})[k] || 0) + n;
     const t = R.today();
 
     let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a><a class="btn ghost" href="/admin/settings">Settings</a></div></div>`;
@@ -125,7 +127,7 @@ router.get('/clients/:id', async (req, res, next) => {
   try {
     const c = await db.clientById(req.params.id);
     if (!c) return res.redirect('/admin');
-    const used = await db.usedByItem(c.id);
+    const used = await usage.usedFor(c);
     const list = R.allowances(c.level, used);
     const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
     const { rows: hist } = await db.q('SELECT * FROM usage WHERE client_id=$1 ORDER BY happened_on DESC, id DESC', [c.id]);
@@ -133,7 +135,8 @@ router.get('/clients/:id', async (req, res, next) => {
     const t = R.today();
 
     let body = `<a class="back" href="/admin">All clients</a>
-      <div class="prow"><h1>${esc(c.name)}</h1><span>${esc(levelName(c.level))}</span></div>${flash(req.query.msg)}
+      <div class="prow"><h1>${esc(c.name)}</h1><span>${esc(levelName(c.level))}</span></div>
+      <form method="post" action="/admin/clients/${c.id}/view" class="actions inline"><button class="btn ghost sm">See her app</button></form>${flash(req.query.msg)}
       <div class="actions inline">
         <form method="post" action="/admin/clients/${c.id}/invite"><button class="btn">Send her a sign-in invitation</button></form>
         <form method="post" action="/admin/clients/${c.id}/payment"><input type="hidden" name="to" value="${c.payment_status === 'paused' ? 'active' : 'paused'}"><button class="btn ghost">${c.payment_status === 'paused' ? 'Resume her account' : 'Pause for a failed payment'}</button></form>
@@ -145,10 +148,11 @@ router.get('/clients/:id', async (req, res, next) => {
       body += sec('Move her to The Evolution');
       body += `<form method="post" action="/admin/clients/${c.id}/evolve" class="grid2">
         <label>Her first Evolution payment date<input type="date" name="start_date" required value="${t}"></label>
-        <div><p class="small">She keeps her history. Style Development is skipped because she has already done it, and her Voxer access becomes year-long.</p><button class="btn">Move to The Evolution</button></div>
+        <div><p class="small">She keeps her history, and her Voxer access becomes year-long.</p><button class="btn">Move to The Evolution</button></div>
       </form>`;
     } else {
       body += sec(`Her year: ${R.prettyShort(c.start_date)} to ${R.prettyShort(c.end_date)}`);
+      body += `<p class="small">Seasonal shops, closet edits and quarterly calls count on their own once they happen on your Google Calendar with her as a guest. Mini shops and Occasion Stylings count when she sends a request. Use Log only for something that was never on your calendar.</p>`;
       body += `<div class="tablewrap"><table><thead><tr><th>Item</th><th>Used</th><th>Left</th><th>Log one</th><th>Adjust</th></tr></thead><tbody>${list.map((a) => `
         <tr><td><strong>${esc(a.label)}</strong></td><td>${a.used} of ${a.total}</td><td>${a.left}</td>
         <td><form method="post" action="/admin/clients/${c.id}/usage" class="mini"><input type="hidden" name="item" value="${a.key}"><input type="hidden" name="amount" value="1"><input type="date" name="happened_on" value="${t}" aria-label="Date"><input name="note" placeholder="Note" aria-label="Note"><button class="btn sm" ${a.left <= 0 ? 'disabled' : ''}>Log</button></form></td>
@@ -187,6 +191,11 @@ router.get('/clients/:id', async (req, res, next) => {
     body += sec('Her details');
     body += clientForm(c, `/admin/clients/${c.id}`, 'Save changes');
 
+    const calHist = usage.calendarHistory(c);
+    if (calHist.length) {
+      body += sec('Counted from your calendar');
+      body += `<p class="small">These sessions already happened on your Google Calendar, so they count toward her year on their own. There is nothing to log.</p><div class="tablewrap"><table><tbody>${calHist.map((h) => `<tr><td>${esc(R.prettyShort(h.day))}</td><td>${esc(R.ITEM[h.item]?.short || h.item)}</td><td class="small">${esc(h.title)}</td></tr>`).join('')}</tbody></table></div>`;
+    }
     if (hist.length) {
       body += sec('History');
       body += `<div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Change</th><th>Note</th><th></th></tr></thead><tbody>${hist.map((h) => `
@@ -276,6 +285,21 @@ router.post('/requests/:id/done', async (req, res, next) => {
 });
 
 // ---------- referrals and settings ----------
+// See a client's app exactly as she does, without signing in as her.
+router.post('/clients/:id/view', async (req, res, next) => {
+  try {
+    const c = await db.clientById(req.params.id);
+    if (!c) return res.redirect('/admin');
+    setView(res, c.id);
+    res.redirect('/');
+  } catch (err) { next(err); }
+});
+router.post('/view/stop', (req, res) => {
+  const id = req.member && req.previewing ? req.member.id : null;
+  clearView(res);
+  res.redirect(id ? `/admin/clients/${id}` : '/admin');
+});
+
 router.post('/referrals/:id/delivered', async (req, res, next) => {
   try {
     const { rows: [f] } = await db.q('SELECT referrer_id FROM referrals WHERE id=$1', [req.params.id]);
@@ -318,6 +342,9 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
         <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h2 class="full">Links in her app</h2>
+        ${field('library_url', 'Her program library', 0, 'Where she signs in to the Kajabi programs she owns. Shows as "Open my program library" on her Home tab.')}
+        ${field('review_url', 'Your Google review link', 0, 'In your Google Business Profile, choose "Ask for reviews" and copy the link. Six weeks into The Transformation, or halfway through The Evolution, she sees a card asking for a review. It goes away once she opens the link.')}
         <h2 class="full">After a package ends</h2>
         <p class="full small">The app shows these on its own. Evolution clients see a renewal note from 60 days before their year ends until 60 days after. Transformation graduates see The Evolution six weeks after they start. Once a package is finished, both see your other offers below.</p>
         ${field('renew_url', 'Link to renew The Evolution', 0, 'Optional. Leave empty and the renewal note asks her to Voxer you, or to book a call once her year has ended.')}

@@ -3,13 +3,12 @@
 
 const LEVELS = {
   transformation: { title: 'The Transformation', sub: '', evolution: false },
-  evolution_sd: { title: 'The Evolution', sub: 'with Style Development', evolution: true },
+  evolution_sd: { title: 'The Evolution', sub: 'new client', evolution: true },
   evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true },
 };
 
 // Evolution allowances. "requestable" items are used up when she submits a request form.
 const ITEMS = [
-  { key: 'style_development', label: 'Style Development', short: 'Style Development', allow: (lvl) => (lvl === 'evolution_sd' ? 1 : 0) },
   { key: 'seasonal_shop', label: 'Seasonal shops', short: 'Seasonal shop', allow: () => 2, note: 'Spring and fall' },
   { key: 'closet_edit', label: 'Closet edits', short: 'Closet edit', allow: () => 2 },
   { key: 'mini_shop', label: 'Mini shops', short: 'Mini shop', allow: () => 4, requestable: true },
@@ -173,6 +172,40 @@ const SESSION_TYPES = [
   { key: 'consultation', match: /consult/i, minutes: 60 },
 ];
 
+// Voxer comes with The Transformation for about a month; six weeks after she starts, she has graduated.
+const isGraduate = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date) && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
+
+// When to ask for a Google review: once The Transformation is finished (six weeks after it
+// starts), or halfway through an Evolution year, after she has felt the year working.
+function reviewDue(client, onDate) {
+  const lvl = LEVELS[client.level];
+  if (!lvl || !client.start_date) return false;
+  if (!lvl.evolution) return daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
+  return onDate >= addMonths(client.start_date, 6);
+}
+
+// Evolution sessions the app counts from Michelle's Google Calendar, so she never logs them twice.
+const CALENDAR_ITEMS = [
+  { key: 'seasonal_shop', match: /seasonal|the update/i },
+  { key: 'closet_edit', match: /closet/i },
+  { key: 'quarterly_call', match: /look[\s-]*ahead|quarterly/i },
+];
+const calendarItem = (title) => (CALENDAR_ITEMS.find((x) => x.match.test(String(title || ''))) || {}).key || null;
+
+// { seasonal_shop: 1, ... } for sessions whose local date falls between from and to (inclusive).
+function calendarUsage(sessions, from, to, tz = 'America/New_York') {
+  const out = {};
+  for (const x of sessions || []) {
+    if (x.noAppt) continue;
+    const key = calendarItem(x.title);
+    if (!key) continue;
+    const day = x.start.toLocaleDateString('en-CA', { timeZone: tz });
+    if (day < from || (to && day > to)) continue;
+    out[key] = (out[key] || 0) + 1;
+  }
+  return out;
+}
+
 // How long to plan for: Michelle's set length for known sessions, otherwise the calendar's.
 function sessionMinutes(title, inPerson, calendarMinutes) {
   const t = SESSION_TYPES.find((x) => x.match.test(String(title || '')));
@@ -231,6 +264,7 @@ function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
   const days = Math.min(60, Math.max(1, parseInt(set.after_offer_days, 10) || 7));
   const words = String(set.after_offer_match || '').split(',').map((w) => w.trim().toLowerCase()).filter(Boolean);
   for (const x of pastSessions) {
+    if (x.noAppt) continue;
     if (words.length && !words.some((w) => String(x.title).toLowerCase().includes(w))) continue;
     const sessionDay = x.end.toLocaleDateString('en-CA', { timeZone: tz });
     const lastDay = addDays(sessionDay, days);
@@ -260,6 +294,7 @@ function nextSteps(client, onDate) {
 }
 
 module.exports = {
+  CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
   openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,

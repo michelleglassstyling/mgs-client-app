@@ -153,3 +153,10 @@ label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a { flex: none; font-size: 16px; }
 }
+
+/* Michelle previewing a client's app */
+.preview-bar { background: #3B2B20; color: #FAF7F2; text-align: center; font-size: 16px; padding: 10px 16px; display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.preview-bar form { margin: 0; }
+.preview-bar .linkbtn { color: #D4AF37; text-decoration: underline; min-height: 0; padding: 0; }
+/* breathing room between a row of buttons and the card after it */
+.actions + .card, .actions + section { margin-top: 24px; }

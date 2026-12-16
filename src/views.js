@@ -26,6 +26,7 @@ function layout({ title, body, user, admin = false, wide = false }) {
 </head>
 <body class="${admin ? 'admin' : ''}">
 <header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}${nav}</header>
+${user && user.previewing ? `<div class="preview-bar">You are viewing ${esc(user.member.name)}'s app as she sees it. <form method="post" action="/admin/view/stop"><button class="linkbtn">Back to admin</button></form></div>` : ''}
 <main class="${wide ? 'wide' : ''}">${body}</main>
 </body>
 </html>`;
@@ -45,6 +46,7 @@ const isWardrobe = (title) => /wardrobe/i.test(String(title || ''));
 
 // "About 3 hours, in person" or "About 1 hour, on Zoom".
 function sessionHow(x) {
+  if (x.noAppt) return 'Shopping day, nothing for her to attend';
   const R = require('./rules');
   const length = R.prettyLength(R.sessionMinutes(x.title, x.inPerson, (x.end - x.start) / 60000));
   // Michelle's sessions are in person or on Zoom.
