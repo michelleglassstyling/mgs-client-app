@@ -89,7 +89,7 @@ router.get('/feed/:token.ics', async (req, res, next) => {
         ev.push(['DTSTART;VALUE=DATE:' + icsDay(r.details.date), 'DTEND;VALUE=DATE:' + icsDay(R.addDays(r.details.date, 1)), `SUMMARY:${icsText(`${who.trim()}: ${label}`)}`, `UID:mgs-occasion-${r.id}@mgs-client-app`]);
       }
     }
-    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Michelle Glass Styling//Client App//EN', 'X-WR-CALNAME:MGS client to-dos', 'CALSCALE:GREGORIAN',
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Michelle Glass Styling//Client App//EN', 'X-WR-CALNAME:The Lounge to-dos', 'CALSCALE:GREGORIAN',
       ...ev.flatMap((e) => ['BEGIN:VEVENT', 'DTSTAMP:' + stamp, ...e, 'TRANSP:TRANSPARENT', 'END:VEVENT']), 'END:VCALENDAR'];
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Cache-Control', 'private, no-store');
@@ -102,7 +102,7 @@ router.get('/signin', (req, res) => {
   res.send(layout({
     title: 'Sign in',
     body: `<section class="card lux center">
-      <h1>Welcome</h1>
+      <h1>Welcome to The Lounge</h1>
       <p>Enter the email you use with me, and I will send you a link to sign in. There is no password to remember.</p>
       <form method="post" action="/signin" class="stack">
         <label>Your email<input type="email" name="email" autocomplete="email" required></label>
@@ -460,14 +460,14 @@ async function anniversaryHtml(c) {
 // Android Chrome offers its own install button (the button below). iPhone has no such button for
 // websites, so iPhone gets clear Share menu steps instead. Each phone sees only its own steps.
 function homeScreenHtml() {
-  return `<section class="card homescreen" id="a2hs" hidden><h3>Keep your app on your phone</h3>
+  return `<section class="card homescreen" id="a2hs" hidden><h3>Keep The Lounge on your phone</h3>
     <div data-os="android" hidden>
-      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <p>Add The Lounge to your home screen, and it opens like any other app, already signed in.</p>
       <p data-install hidden><button class="btn" type="button" id="a2hs-install">Add to my home screen</button></p>
       <p data-manual>In Chrome, tap the three dots in the top right corner, then tap <strong>Add to home screen</strong> and choose <strong>Install</strong>. On some phones the menu says <strong>Install app</strong> instead.</p>
     </div>
     <div data-os="ios" hidden>
-      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <p>Add The Lounge to your home screen, and it opens like any other app, already signed in.</p>
       <ol>
         <li>Tap the Share button <svg class="shareicon" viewBox="0 0 20 24" aria-label="the Share button" role="img"><path d="M10 2v13M6 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10H3v12h14V10h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> at the bottom of Safari. On some iPhones it sits at the top, or under the three dots next to the address.</li>
         <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>

@@ -313,7 +313,7 @@ router.post('/clients/:id/documents', (req, res, next) => upload.single('file')(
     if (req.body.notify === 'yes') {
       const first = String(c.name || '').trim().split(/\s+/)[0];
       send({ to: c.email, subject: `${title} is ready for you`,
-        text: `Hi ${first},\n\n${title} is ready for you in your app, under My Documents. It will be there whenever you need it, including on your phone when you are out shopping.\n\n${baseUrl(req)}/documents\n\nWith love,\nMichelle` });
+        text: `Hi ${first},\n\n${title} is ready for you in The Lounge, under My Documents. It will be there whenever you need it, including on your phone when you are out shopping.\n\n${baseUrl(req)}/documents\n\nWith love,\nMichelle` });
     }
     back(res, c.id, req.body.notify === 'yes' ? `Added, and ${c.email} has an email that it is ready.` : 'Added to her app.');
   } catch (err) { next(err); }

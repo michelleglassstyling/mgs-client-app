@@ -15,19 +15,19 @@ function layout({ title, body, user, admin = false, wide = false }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${esc(title)} · Michelle Glass Styling</title>
+<title>${esc(title)} · The Lounge</title>
 <meta name="theme-color" content="#FAF7F2">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="MGS">
+<meta name="apple-mobile-web-app-title" content="The Lounge">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital@0;1&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css?v=${CSS_VERSION}">
 </head>
 <body class="${admin ? 'admin' : ''}">
-<header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}${nav}</header>
+<header class="top"><a class="brand" href="/">Michelle Glass Styling</a>${SCROLL}<p class="lounge">The Lounge</p>${nav}</header>
 ${user && user.previewing ? `<div class="preview-bar">You are viewing ${esc(user.member.name)}'s app as she sees it. <form method="post" action="/admin/view/stop"><button class="linkbtn">Back to admin</button></form></div>` : ''}
 <main class="${wide ? 'wide' : ''}">${body}</main>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(function(){});</script>
