@@ -17,9 +17,9 @@ const first = (name) => String(name || '').trim().split(/\s+/)[0];
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
   return `<a class="${cls}" href="${esc(voxer())}" target="_blank" rel="noopener">${esc(label)}</a>`;
 }
-async function libraryBtn() {
+async function libraryLine() {
   const set = await referrals.getSettings();
-  return set.library_url ? `<a class="btn ghost" href="${esc(set.library_url)}" target="_blank" rel="noopener">Open my program library</a>` : '';
+  return set.library_url ? `<p class="library center">Own any of my courses or products? <a href="${esc(set.library_url)}" target="_blank" rel="noopener">Log in here</a>.</p>` : '';
 }
 function hueBtn(client, label = 'Open my Hue & Stripe closet') {
   const url = client.hue_url || process.env.HUE_URL || '';
@@ -124,6 +124,8 @@ async function tabsFor(c) {
   const tabs = [{ href: '/', label: 'Home' }];
   if (calendar.calendarStatus().connected) tabs.push({ href: '/sessions', label: 'Sessions' });
   if (lvl.evolution) tabs.push({ href: '/year', label: 'My Year' });
+  const { rows: [d] } = await db.q('SELECT COUNT(*)::int AS n FROM documents WHERE client_id=$1', [c.id]);
+  if (d.n) tabs.push({ href: '/documents', label: 'My Documents' });
   tabs.push({ href: '/refer', label: 'Refer a Friend' });
   if (R.nextSteps(c, R.today()).more) {
     const { rows: [n] } = await db.q("SELECT COUNT(*)::int AS n FROM offers WHERE active AND COALESCE(url,'') <> ''");
@@ -145,9 +147,8 @@ router.get('/', requireClient, async (req, res, next) => {
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
     let body = '';
     if (!lvl.evolution) {
-      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
-        <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
-        <div class="actions">${hueBtn(c)}${await libraryBtn()}${R.isGraduate(c, R.today()) ? '' : voxerBtn()}</div>`;
+      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
+        <div class="actions">${hueBtn(c)}${R.isGraduate(c, R.today()) ? '' : voxerBtn()}</div>`;
     } else {
       const t = R.today();
       const ended = c.end_date && t > c.end_date;
@@ -159,14 +160,24 @@ router.get('/', requireClient, async (req, res, next) => {
         <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
         ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
       </section>
-      <div class="actions">${hueBtn(c)}${await libraryBtn()}${voxerBtn()}</div>`;
+      <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
     }
+    const set = await referrals.getSettings();
+    const t = R.today();
+    if (R.startHereDue(c, t)) {
+      const text = lvl.evolution ? set.start_evolution : set.start_transformation;
+      if (text) body += `<section class="card lux welcome"><p class="eyebrow">Start here</p><h2>Welcome, ${esc(first(c.name))}</h2><p>${esc(text)}</p></section>`;
+    }
+    body += await newDocsHtml(c);
     const next = await nextStepsHtml(c);
     body += next.top;
     body += await afterOfferHtml(c);
     body += await seasonalHtml(c);
+    body += await anniversaryHtml(c);
     body += sessionsHtml(c, 1);
     body += await reviewHtml(c);
+    body += homeScreenHtml();
+    body += await libraryLine();
     await clientPage(req, res, '/', 'Home', body);
   } catch (err) { next(err); }
 });
@@ -322,14 +333,79 @@ async function nextStepsHtml(c) {
   return { top, bottom };
 }
 
+// ---------- Transformation journey ----------
+async function journeyHtml(c) {
+  const past = calendar.calendarStatus().connected ? calendar.pastSessionsFor(c.email) : [];
+  const upcoming = calendar.calendarStatus().connected ? calendar.sessionsFor(c.email) : [];
+  const { rows } = await db.q("SELECT 1 FROM documents WHERE client_id=$1 AND title ~* 'bible' LIMIT 1", [c.id]);
+  const steps = R.transformationJourney(past, upcoming, rows.length > 0);
+  return `<ol class="journey">${steps.map((x) => `<li class="${x.state}"><span class="mark" aria-hidden="true">${x.state === 'done' ? '&#10003;' : ''}</span>
+    <span>${esc(x.label)}${x.state === 'booked' ? `<span class="when">${esc(sessionWhen(x.when).replace(/ at .*/, ''))}</span>` : ''}${x.state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`).join('')}</ol>`;
+}
+
+// ---------- documents ----------
+async function newDocsHtml(c) {
+  const { rows } = await db.q("SELECT id, title FROM documents WHERE client_id=$1 AND created_at > now() - interval '14 days' ORDER BY created_at DESC LIMIT 3", [c.id]);
+  if (!rows.length) return '';
+  return `<section class="card lux newdoc"><p class="eyebrow">New for you</p>${rows.map((d) => `<h2>${esc(d.title)}</h2>`).join('')}
+    <p>${rows.length === 1 ? 'It is ready' : 'They are ready'} in My Documents, so you can open ${rows.length === 1 ? 'it' : 'them'} anytime, even from a dressing room.</p>
+    <div class="actions"><a class="btn" href="/documents">Open My Documents</a></div></section>`;
+}
+
+const docHref = (d) => d.url || `/documents/${d.id}/file`;
+
+router.get('/documents', requireClient, async (req, res, next) => {
+  try {
+    const { rows } = await db.q('SELECT id, title, url, filename, created_at FROM documents WHERE client_id=$1 ORDER BY created_at DESC', [req.member.id]);
+    if (!rows.length) return res.redirect('/');
+    const body = sec('Your documents') + rows.map((d) => `<div class="card doc"><h3>${esc(d.title)}</h3>
+      <p class="small">Added ${esc(R.pretty(d.created_at.toISOString().slice(0, 10)))}</p>
+      <p><a class="btn sm" href="${esc(docHref(d))}" target="_blank" rel="noopener">Open</a></p></div>`).join('');
+    await clientPage(req, res, '/documents', 'My Documents', body);
+  } catch (err) { next(err); }
+});
+
+router.get('/documents/:id/file', requireClient, async (req, res, next) => {
+  try {
+    const { rows: [d] } = await db.q('SELECT filename, mime, data FROM documents WHERE id=$1 AND client_id=$2 AND data IS NOT NULL', [req.params.id, req.member.id]);
+    if (!d) return res.redirect('/documents');
+    const safe = String(d.filename || 'document').replace(/[^\w.\- ]+/g, '_');
+    res.setHeader('Content-Type', d.mime || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${safe}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(d.data);
+  } catch (err) { next(err); }
+});
+
+// ---------- one year after The Transformation ----------
+async function anniversaryHtml(c) {
+  if (!R.anniversaryDue(c, R.today())) return '';
+  const { rows } = await db.q("SELECT name, url FROM offers WHERE active AND COALESCE(url,'') <> '' AND name IN ('The Update', 'The Style Strategy Hour') ORDER BY position");
+  const btns = rows.length
+    ? rows.map((o, i) => `<a class="btn${i ? ' ghost' : ''}" href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.name)}</a>`).join('')
+    : '<a class="btn" href="/work-with-me">Ways to work with me</a>';
+  return `<section class="card lux anniversary"><p class="eyebrow">One year ago</p><h2>Happy Transformation anniversary</h2>
+    <p>A year ago this month, we started your Transformation. I would love to hear how your wardrobe is working for you now. If you're ready for a refresh, The Update and The Style Strategy Hour are both open to you.</p>
+    <div class="actions">${btns}</div></section>`;
+}
+
+// ---------- keep the app on her phone ----------
+function homeScreenHtml() {
+  return `<section class="card homescreen" id="a2hs" hidden><h3>Keep your app on your phone</h3>
+    <p>On iPhone, open this page in Safari, tap the Share button, then Add to Home Screen. On Android, open the menu in Chrome, then tap Add to Home screen. It opens like any other app, already signed in.</p>
+    <p><button class="linkbtn" type="button" onclick="localStorage.setItem('a2hs','1');document.getElementById('a2hs').hidden=true">Got it</button></p></section>
+    <script>(function(){var app=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;var small=window.matchMedia('(max-width: 900px)').matches;if(!app&&small&&!localStorage.getItem('a2hs'))document.getElementById('a2hs').hidden=false;})();</script>`;
+}
+
 // ---------- Google review ----------
 async function reviewHtml(c) {
   const set = await referrals.getSettings();
-  if (!set.review_url || !R.reviewDue(c, R.today())) return '';
+  if (!set.review_url || !R.reviewDue(c, R.today(), calendar.pastSessionsFor(c.email), process.env.APP_TIMEZONE || 'America/New_York')) return '';
   const { rows } = await db.q("SELECT 1 FROM nudges_sent WHERE client_id=$1 AND key='review'", [c.id]);
   if (rows.length) return '';
   return `<section class="card lux review"><p class="eyebrow">A small favor</p><h2>Would you share your story?</h2>
-    <p>When a woman is deciding whether to invest in herself, reading about another woman's experience is often what helps her take a chance on herself. If our time together made a difference for you, a few words in a Google review could be the encouragement she needs. It takes about two minutes, and I read every one.</p>
+    <p>When a woman is deciding whether to invest in herself, reading about another woman's experience is often what helps her take a chance on herself. If our time together made a difference for you, a few words in a Google review could be the encouragement she needs. It takes about two minutes.</p>
     <div class="actions"><a class="btn" href="/review" target="_blank" rel="noopener">Write a Google review</a></div>
     <form method="post" action="/review/done" class="center"><button class="linkbtn">I already left one</button></form></section>`;
 }

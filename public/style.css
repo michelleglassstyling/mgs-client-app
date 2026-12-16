@@ -160,3 +160,17 @@ label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(
 .preview-bar .linkbtn { color: #D4AF37; text-decoration: underline; min-height: 0; padding: 0; }
 /* breathing room between a row of buttons and the card after it */
 .actions + .card, .actions + section { margin-top: 24px; }
+
+.library { font-size: 16px; color: var(--soft); margin-top: 32px; }
+.library a { color: var(--deep-gold); }
+
+/* Transformation journey */
+.journey { list-style: none; margin: 14px 0 0; padding: 0; }
+.journey li { display: flex; gap: 14px; align-items: flex-start; padding: 8px 0; border-top: 1px solid rgba(212,175,55,.35); }
+.journey li:first-child { border-top: 0; }
+.journey .mark { flex: none; width: 24px; height: 24px; border: 1px solid #D4AF37; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; margin-top: 3px; }
+.journey li.done .mark { background: #D4AF37; color: #3B2B20; }
+.journey li.ahead { opacity: .72; }
+.journey .when { display: block; font-size: 15px; font-style: italic; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.card.doc h3, .homescreen h3 { margin-top: 0; }

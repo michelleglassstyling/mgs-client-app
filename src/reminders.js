@@ -28,6 +28,7 @@ function startReminders() {
   const run = () => {
     sendDueReminders().catch((err) => console.error('Reminder check failed:', err.message));
     require('./seasonal').sendSeasonalEmails().catch((err) => console.error('Seasonal email check failed:', err.message));
+    require('./moments').sendAnniversaryEmails().catch((err) => console.error('Anniversary email check failed:', err.message));
   };
   run();
   setInterval(run, 15 * 60 * 1000).unref();

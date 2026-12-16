@@ -175,14 +175,46 @@ const SESSION_TYPES = [
 // Voxer comes with The Transformation for about a month; six weeks after she starts, she has graduated.
 const isGraduate = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date) && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
 
-// When to ask for a Google review: once The Transformation is finished (six weeks after it
-// starts), or halfway through an Evolution year, after she has felt the year working.
-function reviewDue(client, onDate) {
+// When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
+// wardrobe appointment, or the day her Evolution year ends.
+const REVIEW_AFTER_WARDROBE_DAYS = 7;
+function reviewDue(client, onDate, pastSessions = [], tz = 'America/New_York') {
   const lvl = LEVELS[client.level];
   if (!lvl || !client.start_date) return false;
-  if (!lvl.evolution) return daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
-  return onDate >= addMonths(client.start_date, 6);
+  if (lvl.evolution) return Boolean(client.end_date) && onDate >= client.end_date;
+  const wardrobe = pastSessions.find((x) => !x.noAppt && /wardrobe/i.test(String(x.title || ''))
+    && x.start.toLocaleDateString('en-CA', { timeZone: tz }) >= client.start_date);
+  if (!wardrobe) return false;
+  return onDate >= addDays(wardrobe.end.toLocaleDateString('en-CA', { timeZone: tz }), REVIEW_AFTER_WARDROBE_DAYS);
 }
+
+// The Transformation, step by step, checked off from Michelle's calendar and her documents.
+const JOURNEY = [
+  { key: 'consult', label: 'Initial style consultation', test: (t) => /consult/i.test(t) },
+  { key: 'color', label: 'Color analysis', test: (t) => /colou?r/i.test(t) },
+  { key: 'closet', label: 'Closet session', test: (t) => /closet/i.test(t) },
+  { key: 'shop', label: 'Shopping day', shopping: true },
+  { key: 'wardrobe', label: 'Wardrobe appointment', test: (t) => /wardrobe/i.test(t) },
+];
+// past: sessions that ended (newest first); upcoming: booked (soonest first).
+function transformationJourney(past, upcoming, hasBible) {
+  const fits = (step, x) => (step.shopping ? Boolean(x.noAppt) : !x.noAppt && step.test(String(x.title || '')));
+  const steps = JOURNEY.map((step) => {
+    if ((past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
+    const next = (upcoming || []).find((x) => fits(step, x));
+    return next ? { key: step.key, label: step.label, state: 'booked', when: next.start } : { key: step.key, label: step.label, state: 'ahead' };
+  });
+  steps.push({ key: 'bible', label: 'Your Style Bible', state: hasBible ? 'done' : 'ahead' });
+  return steps;
+}
+
+// A welcome card for her first three weeks.
+const START_HERE_DAYS = 21;
+const startHereDue = (client, onDate) => Boolean(client.start_date) && onDate >= client.start_date && daysBetween(client.start_date, onDate) < START_HERE_DAYS;
+
+// A note on the one-year anniversary of The Transformation, shown for a month.
+const anniversaryDue = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date)
+  && onDate >= addMonths(client.start_date, 12) && onDate < addDays(addMonths(client.start_date, 12), 30);
 
 // Evolution sessions the app counts from Michelle's Google Calendar, so she never logs them twice.
 const CALENDAR_ITEMS = [
@@ -295,6 +327,7 @@ function nextSteps(client, onDate) {
 
 module.exports = {
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
+  JOURNEY, transformationJourney, startHereDue, anniversaryDue,
   nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
   openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,

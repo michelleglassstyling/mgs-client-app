@@ -4,7 +4,10 @@ const db = require('./db');
 const usage = require('./usage');
 const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
 const { sendSignInLink, setView, clearView } = require('./auth');
+const multer = require('multer');
 const { send } = require('./email');
+const MAX_MB = 25;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024, files: 1 } });
 const calendar = require('./calendar');
 const referrals = require('./referrals');
 
@@ -173,6 +176,18 @@ router.get('/clients/:id', async (req, res, next) => {
       return `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${status} · sent ${esc(R.prettyShort(r.created_at.toISOString().slice(0, 10)))}</span></div>${lines}<div class="actions inline">${buttons.join('')}</div></div>`;
     }).join('') : '<p class="small">No requests yet.</p>';
 
+    const { rows: docs } = await db.q('SELECT id, title, url, filename, created_at FROM documents WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
+    body += sec('Her documents');
+    body += docs.length ? `<div class="tablewrap"><table><tbody>${docs.map((d) => `<tr><td><a href="${d.url ? esc(d.url) : `/admin/documents/${d.id}/file`}" target="_blank" rel="noopener">${esc(d.title)}</a><br><span class="small">${d.url ? 'Link' : esc(d.filename || 'File')} · added ${esc(R.prettyShort(d.created_at.toISOString().slice(0, 10)))}</span></td>
+      <td><form method="post" action="/admin/documents/${d.id}/delete" onsubmit="return confirm('Remove this document from her app?')"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">Nothing yet. When you add her Style Bible or anything else here, a Documents tab appears in her app.</p>';
+    body += `<form method="post" action="/admin/clients/${c.id}/documents" enctype="multipart/form-data" class="grid2">
+      <label class="full">Title<input name="title" required maxlength="120" placeholder="Your Personal Style Bible"></label>
+      <label>Upload a file<input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.ppt,.pptx,.key,.pages"><span class="small">PDF, image or document, up to ${MAX_MB} MB.</span></label>
+      <label>Or paste a link<input name="url" placeholder="https://"><span class="small">For example a Canva or Google Drive link she can open.</span></label>
+      <label class="check full"><input type="checkbox" name="notify" value="yes" checked> Email her that it is ready</label>
+      <div class="full"><button class="btn">Add to her app</button></div>
+    </form>`;
+
     if (calendar.calendarStatus().connected) {
       const sessions = calendar.sessionsFor(c.email);
       body += sec('Upcoming sessions');
@@ -218,6 +233,54 @@ router.post('/clients/:id', async (req, res, next) => {
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });
+
+// ---------- documents ----------
+router.post('/clients/:id/documents', (req, res, next) => upload.single('file')(req, res, (err) => {
+  if (err) return back(res, req.params.id, err.code === 'LIMIT_FILE_SIZE' ? `That file is over ${MAX_MB} MB. Try a smaller PDF, or paste a link to it.` : 'That upload did not work. Please try again.');
+  next();
+}), async (req, res, next) => {
+  try {
+    const c = await db.clientById(req.params.id);
+    if (!c) return res.redirect('/admin');
+    const title = String(req.body.title || '').trim().slice(0, 120);
+    let url = String(req.body.url || '').trim();
+    if (url && !/^https:\/\//i.test(url)) url = '';
+    const f = req.file && req.file.size ? req.file : null;
+    if (!title || (!f && !url)) return back(res, c.id, 'Add a title, then upload a file or paste a link.');
+    await db.q('INSERT INTO documents (client_id, title, url, filename, mime, data) VALUES ($1,$2,$3,$4,$5,$6)',
+      [c.id, title, f ? null : url, f ? f.originalname.slice(0, 200) : null, f ? f.mimetype : null, f ? f.buffer : null]);
+    if (req.body.notify === 'yes') {
+      const first = String(c.name || '').trim().split(/\s+/)[0];
+      send({ to: c.email, subject: `${title} is ready for you`,
+        text: `Hi ${first},\n\n${title} is ready for you in your app, under My Documents. It will be there whenever you need it, including on your phone when you are out shopping.\n\n${baseUrl(req)}/documents\n\nWith love,\nMichelle` });
+    }
+    back(res, c.id, req.body.notify === 'yes' ? `Added, and ${c.email} has an email that it is ready.` : 'Added to her app.');
+  } catch (err) { next(err); }
+});
+
+router.get('/documents/:id/file', async (req, res, next) => {
+  try {
+    const { rows: [d] } = await db.q('SELECT filename, mime, data FROM documents WHERE id=$1 AND data IS NOT NULL', [req.params.id]);
+    if (!d) return res.redirect('/admin');
+    sendFile(res, d);
+  } catch (err) { next(err); }
+});
+
+router.post('/documents/:id/delete', async (req, res, next) => {
+  try {
+    const { rows: [d] } = await db.q('DELETE FROM documents WHERE id=$1 RETURNING client_id', [req.params.id]);
+    d ? back(res, d.client_id, 'Removed from her app.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+
+function sendFile(res, d) {
+  const safe = String(d.filename || 'document').replace(/[^\w.\- ]+/g, '_');
+  res.setHeader('Content-Type', d.mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${safe}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(d.data);
+}
 
 router.post('/clients/:id/invite', async (req, res, next) => {
   try {
@@ -342,9 +405,14 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
         <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h2 class="full">Welcome and anniversary</h2>
+        <p class="full small">For her first three weeks, her Home tab opens with a Start here card. One year after The Transformation starts, she sees an anniversary note with The Update and The Style Strategy Hour.</p>
+        ${field('start_transformation', 'Start here: The Transformation', 4)}
+        ${field('start_evolution', 'Start here: The Evolution', 4)}
+        <label class="full">Email her on her one-year anniversary<select name="anniversary_emails"><option value="off" ${set.anniversary_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.anniversary_emails === 'on' ? 'selected' : ''}>On: one email, a year after her Transformation starts</option></select></label>
         <h2 class="full">Links in her app</h2>
-        ${field('library_url', 'Her program library', 0, 'Where she signs in to the Kajabi programs she owns. Shows as "Open my program library" on her Home tab.')}
-        ${field('review_url', 'Your Google review link', 0, 'In your Google Business Profile, choose "Ask for reviews" and copy the link. Six weeks into The Transformation, or halfway through The Evolution, she sees a card asking for a review. It goes away once she opens the link.')}
+        ${field('library_url', 'Her program library', 0, 'Where she signs in to the Kajabi programs she owns. Her Home tab ends with "Own any of my courses or products? Log in here."')}
+        ${field('review_url', 'Your Google review link', 0, 'In your Google Business Profile, choose "Ask for reviews" and copy the link. Seven days after her Transformation wardrobe appointment, or the day her Evolution year ends, she sees a card asking for a review. It goes away once she opens the link.')}
         <h2 class="full">After a package ends</h2>
         <p class="full small">The app shows these on its own. Evolution clients see a renewal note from 60 days before their year ends until 60 days after. Transformation graduates see The Evolution six weeks after they start. Once a package is finished, both see your other offers below.</p>
         ${field('renew_url', 'Link to renew The Evolution', 0, 'Optional. Leave empty and the renewal note asks her to Voxer you, or to book a call once her year has ended.')}
@@ -373,7 +441,7 @@ router.post('/settings', async (req, res, next) => {
       let v = String(req.body[k] || '').trim();
       if (k.endsWith('_url') && v && !/^https:\/\//i.test(v)) v = '';
       if (/_(start|end)$/.test(k) && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) continue;
-      if (k === 'season_emails' || k === 'after_offer_on') v = v === 'on' ? 'on' : 'off';
+      if (k === 'season_emails' || k === 'after_offer_on' || k === 'anniversary_emails') v = v === 'on' ? 'on' : 'off';
       if (k === 'after_offer_days') v = String(Math.min(60, Math.max(1, parseInt(v, 10) || 7)));
       if (k === 'after_offer_code') v = v.replace(/\s+/g, '').slice(0, 40);
       values[k] = v;

@@ -111,8 +111,24 @@ test('calendar sessions count toward the Evolution year', () => {
 });
 
 test('review card timing', () => {
-  assert.equal(R.reviewDue({ level: 'transformation', start_date: '2026-10-01' }, '2026-11-11'), false);
-  assert.equal(R.reviewDue({ level: 'transformation', start_date: '2026-10-01' }, '2026-11-12'), true);
-  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01' }, '2027-05-31'), false);
-  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01' }, '2027-06-01'), true);
+  const w = [{ title: 'Wardrobe appointment', start: new Date('2026-11-10T19:00:00Z'), end: new Date('2026-11-10T22:00:00Z') }];
+  const t = { level: 'transformation', start_date: '2026-10-01' };
+  assert.equal(R.reviewDue(t, '2026-11-16', w), false);
+  assert.equal(R.reviewDue(t, '2026-11-17', w), true);
+  assert.equal(R.reviewDue(t, '2027-01-01', []), false);
+  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01', end_date: '2027-12-01' }, '2027-11-30'), false);
+  assert.equal(R.reviewDue({ level: 'evolution_grad', start_date: '2026-12-01', end_date: '2027-12-01' }, '2027-12-01'), true);
+});
+
+test('Transformation journey checks itself off', () => {
+  const s = (title, iso, extra = {}) => ({ title, start: new Date(iso), end: new Date(iso), ...extra });
+  const past = [s('Color analysis', '2026-10-05T15:00:00Z'), s('Initial style consultation', '2026-10-01T15:00:00Z')];
+  const upcoming = [s('NO APPOINTMENT - Shopping', '2026-10-20T15:00:00Z', { noAppt: true }), s('Closet session', '2026-10-12T15:00:00Z')];
+  const j = R.transformationJourney(past, upcoming, false);
+  assert.deepEqual(j.map((x) => x.state), ['done', 'done', 'booked', 'booked', 'ahead', 'ahead']);
+  assert.equal(R.transformationJourney([], [], true).pop().state, 'done');
+  assert.equal(R.anniversaryDue({ level: 'transformation', start_date: '2026-01-10' }, '2027-01-10'), true);
+  assert.equal(R.anniversaryDue({ level: 'transformation', start_date: '2026-01-10' }, '2027-02-10'), false);
+  assert.equal(R.startHereDue({ start_date: '2026-12-01' }, '2026-12-21'), true);
+  assert.equal(R.startHereDue({ start_date: '2026-12-01' }, '2026-12-22'), false);
 });

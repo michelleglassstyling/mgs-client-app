@@ -114,6 +114,19 @@ SELECT * FROM (VALUES
 ) AS seed(name, description, url, position)
 WHERE NOT EXISTS (SELECT 1 FROM offers);
 
+-- Documents Michelle shares with one client: an uploaded file or a link, such as her Style Bible.
+CREATE TABLE IF NOT EXISTS documents (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  url TEXT,
+  filename TEXT,
+  mime TEXT,
+  data BYTEA,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS documents_client ON documents (client_id, created_at DESC);
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
