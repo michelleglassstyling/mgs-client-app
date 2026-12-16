@@ -395,7 +395,7 @@ function picksEmail(c, what) {
   return {
     to: c.email,
     subject: `Your ${what} picks are ready`,
-    text: `Hi ${c.name.split(' ')[0]},\n\nYour ${what} picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nYou have 24 hours to mark each piece "order this" or "pass," and you can watch the countdown in your app. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
+    text: `Hi ${c.name.split(' ')[0]},\n\nYour ${what} picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nYou have 24 hours to choose. Please put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart. You can watch the countdown in your app. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
   };
 }
 const picksWord = (label) => (label === 'The Update' ? 'Update' : String(label).toLowerCase());

@@ -18,7 +18,7 @@ async function sendDueReminders() {
     await send({
       to: c.email,
       subject: 'A quick reminder about your picks',
-      text: `Hi ${c.name.split(' ')[0]},\n\nJust a gentle reminder that your ${c.kind === 'mini_shop' ? 'mini shop' : String((c.details || {}).label || 'shopping').replace(/^The /, '').toLowerCase()} picks are waiting in your Hue & Stripe closet, and you have about four hours left to choose.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nPlease mark each one "order this" or "pass" before your time runs out. I don't re-source anything that sells out before you choose, so it helps to decide while everything is still in stock.\n\nWith love,\nMichelle`,
+      text: `Hi ${c.name.split(' ')[0]},\n\nJust a gentle reminder that your ${c.kind === 'mini_shop' ? 'mini shop' : String((c.details || {}).label || 'shopping').replace(/^The /, '').toLowerCase()} picks are waiting in your Hue & Stripe closet, and you have about four hours left to choose.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nPlease put a heart on each piece you would like me to order before your time runs out, and if I asked you about a color, leave a comment next to the heart. I don't re-source anything that sells out before you choose, so it helps to decide while everything is still in stock.\n\nWith love,\nMichelle`,
     });
   }
   return rows.length;

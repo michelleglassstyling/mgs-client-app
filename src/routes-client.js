@@ -155,7 +155,7 @@ function requestStatus(r) {
   if (r.kind === 'review_picks') return r.status === 'done' ? 'Ordered.' : 'Your picks are ready in Hue &amp; Stripe.';
   if (r.kind === 'mini_shop') {
     if (r.status === 'submitted') return `I am pulling your picks. They will be in your Hue &amp; Stripe closet by ${esc(R.prettyShort(r.due_on))}.`;
-    if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please mark each one "order this" or "pass" within 24 hours.';
+    if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please put a heart on each piece you would like me to order within 24 hours.';
     return 'Ordered. Anything that does not work for you, you mail back yourself.';
   }
   if (r.status === 'done') return 'Complete.';
@@ -402,9 +402,9 @@ async function picksHtml(c) {
     const by = end.toLocaleString('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     return `<section class="card lux picks"><p class="eyebrow">Ready for you</p><h2>Your ${esc(what)} picks are ready</h2>
       ${open ? `<p class="countdown" data-end="${end.toISOString()}"><span class="big">24 hours</span> left to choose</p>
-      <p>Please open your Hue &amp; Stripe closet and mark each piece "order this" or "pass" by ${esc(by)}. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get.</p>
+      <p>Please open your Hue &amp; Stripe closet and put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart by ${esc(by)}. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get.</p>
       <div class="actions">${hueBtn(c, 'Review my picks')}</div>`
-      : `<p>Your 24 hours to choose are up. I'm placing your order with the pieces you marked "order this." Anything that doesn't work for you once it arrives, you mail back yourself.</p>`}
+      : `<p>Your 24 hours to choose are up. I'm placing your order with the pieces you hearted. Anything that doesn't work for you once it arrives, you mail back yourself.</p>`}
     </section>`;
   }).join('') + (rows.length ? `<script>(function(){function t(){document.querySelectorAll('.countdown[data-end]').forEach(function(el){var ms=new Date(el.dataset.end)-Date.now();var b=el.querySelector('.big');if(ms<=0){b.textContent='Time is up';el.lastChild.textContent='';return;}var h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000);b.textContent=(h?h+(h===1?' hour ':' hours '):'')+m+(m===1?' minute':' minutes');});}t();setInterval(t,30000);})();</script>` : '');
 }
@@ -457,11 +457,34 @@ async function anniversaryHtml(c) {
 }
 
 // ---------- keep the app on her phone ----------
+// Android Chrome offers its own install button (the button below). iPhone has no such button for
+// websites, so iPhone gets clear Share menu steps instead. Each phone sees only its own steps.
 function homeScreenHtml() {
   return `<section class="card homescreen" id="a2hs" hidden><h3>Keep your app on your phone</h3>
-    <p>On iPhone, open this page in Safari, tap the Share button, then Add to Home Screen. On Android, open the menu in Chrome, then tap Add to Home screen. It opens like any other app, already signed in.</p>
+    <div data-os="android" hidden>
+      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <p data-install hidden><button class="btn" type="button" id="a2hs-install">Add to my home screen</button></p>
+      <p data-manual>In Chrome, tap the three dots in the top right corner, then tap <strong>Add to home screen</strong> and choose <strong>Install</strong>. On some phones the menu says <strong>Install app</strong> instead.</p>
+    </div>
+    <div data-os="ios" hidden>
+      <p>Add the app to your home screen, and it opens like any other app, already signed in.</p>
+      <ol>
+        <li>Tap the Share button <svg class="shareicon" viewBox="0 0 20 24" aria-label="the Share button" role="img"><path d="M10 2v13M6 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10H3v12h14V10h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> at the bottom of Safari. On some iPhones it sits at the top, or under the three dots next to the address.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top right corner.</li>
+      </ol>
+    </div>
     <p><button class="linkbtn" type="button" onclick="localStorage.setItem('a2hs','1');document.getElementById('a2hs').hidden=true">Got it</button></p></section>
-    <script>(function(){var app=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;var small=window.matchMedia('(max-width: 900px)').matches;if(!app&&small&&!localStorage.getItem('a2hs'))document.getElementById('a2hs').hidden=false;})();</script>`;
+    <script>(function(){
+      var card=document.getElementById('a2hs');
+      var app=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+      var ua=navigator.userAgent;var ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);var android=/Android/.test(ua);
+      if(app||localStorage.getItem('a2hs')||!(ios||android))return;
+      card.querySelector('[data-os="'+(ios?'ios':'android')+'"]').hidden=false;card.hidden=false;
+      var later;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();later=e;card.querySelector('[data-install]').hidden=false;card.querySelector('[data-manual]').hidden=true;});
+      document.getElementById('a2hs-install').addEventListener('click',function(){if(!later)return;later.prompt();later.userChoice.then(function(r){if(r.outcome==='accepted'){localStorage.setItem('a2hs','1');card.hidden=true;}later=null;});});
+      window.addEventListener('appinstalled',function(){localStorage.setItem('a2hs','1');card.hidden=true;});
+    })();</script>`;
 }
 
 // ---------- Google review ----------
@@ -622,7 +645,7 @@ router.post('/mini-shop', requireClient, async (req, res, next) => {
     res.send(layout({ title: 'Request sent', user: req, body: `<section class="card lux center">
       <h1>Your request is in</h1>
       <p>Thank you. I will have up to 10 picks waiting in your Hue &amp; Stripe closet by <strong>${esc(R.pretty(due))}</strong>.</p>
-      <p>Once they are there, please mark each one "order this" or "pass" within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
+      <p>Once they are there, please put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
       <p>Want to talk it through? Send me a message on Voxer.</p>
       <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/year">Back to My Year</a></div></section>` }));
   } catch (err) {
