@@ -13,7 +13,7 @@ const calendar = require('./calendar');
 const referrals = require('./referrals');
 
 const router = express.Router();
-const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+const { baseUrl } = require('./url');
 
 router.use((req, res, next) => {
   if (req.isAdmin) return next();

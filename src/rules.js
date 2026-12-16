@@ -224,14 +224,16 @@ const JOURNEY = [
   { key: 'wardrobe', label: 'Wardrobe appointment', test: (t) => /wardrobe/i.test(t) },
 ];
 // past: sessions that ended (newest first); upcoming: booked (soonest first).
-function transformationJourney(past, upcoming, hasBible) {
+// finished: her Transformation is over (a past client, or after her wardrobe day), so every step
+// counts as done even when the old events are not on the calendar.
+function transformationJourney(past, upcoming, hasBible, finished = false) {
   const fits = (step, x) => (step.shopping ? Boolean(x.noAppt) : !x.noAppt && step.test(String(x.title || '')));
   const steps = JOURNEY.map((step) => {
-    if ((past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
+    if (finished || (past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
     const next = (upcoming || []).find((x) => fits(step, x));
     return next ? { key: step.key, label: step.label, state: 'booked', when: next.start } : { key: step.key, label: step.label, state: 'ahead' };
   });
-  steps.push({ key: 'bible', label: 'Your Style Bible', state: hasBible ? 'done' : 'ahead' });
+  steps.push({ key: 'bible', label: 'Your Style Bible', state: hasBible || finished ? 'done' : 'ahead' });
   return steps;
 }
 
@@ -367,7 +369,28 @@ function nextSteps(client, onDate) {
   return { renew: false, evolution: suggest && graduated && ready, more: graduated, voxerUntil: voxerUntil(client) };
 }
 
+// When her service ended: The Transformation ends when her Voxer weeks close; The Evolution on her end date.
+function serviceEndedOn(client) {
+  const lvl = LEVELS[client.level];
+  if (!lvl) return null;
+  return lvl.evolution ? client.end_date || null : voxerUntil(client);
+}
+// About 30 days after her service ends (and for past clients), these offers go to the top of
+// Work With Me, in this order. Everything else follows in the order set in Settings.
+const AFTER_SERVICE_DAYS = 30;
+const AFTER_SERVICE_OFFERS = ['front row', 'elevae activated', 'style lab', 'the update', 'style expansion', 'outfit refresh', 'style strategy hour'];
+function afterServiceOrder(client, onDate) {
+  const ended = serviceEndedOn(client);
+  return Boolean(ended) && onDate >= addDays(ended, AFTER_SERVICE_DAYS);
+}
+function orderOffers(offers, prioritize) {
+  if (!prioritize) return offers;
+  const rank = (o) => { const n = String(o.name || '').toLowerCase(); const i = AFTER_SERVICE_OFFERS.findIndex((k) => n.includes(k)); return i < 0 ? AFTER_SERVICE_OFFERS.length : i; };
+  return offers.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o);
+}
+
 module.exports = {
+  serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
   nextSteps, RENEW_WINDOW_DAYS,
