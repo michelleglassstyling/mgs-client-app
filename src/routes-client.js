@@ -119,6 +119,7 @@ router.get('/', requireClient, async (req, res, next) => {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
         <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      body += await afterOfferHtml(c);
       body += await seasonalHtml(c);
       body += sessionsHtml(c);
       body += await referralHtml(req, c);
@@ -140,6 +141,7 @@ router.get('/', requireClient, async (req, res, next) => {
       ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
     </section>`;
 
+    body += await afterOfferHtml(c);
     body += await seasonalHtml(c);
     body += sessionsHtml(c);
 
@@ -237,6 +239,18 @@ router.post('/r/:code', async (req, res, next) => {
     return go();
   } catch (err) { next(err); }
 });
+
+// ---------- after-session offer ----------
+async function afterOfferHtml(c) {
+  const set = await referrals.getSettings();
+  const o = R.afterSessionOffer(calendar.pastSessionsFor(c.email), set, R.today(), process.env.APP_TIMEZONE || 'America/New_York');
+  if (!o) return '';
+  return `<section class="card lux offer-after"><p class="eyebrow">Just for you</p><h2>${esc(set.after_offer_title || 'A thank-you offer')}</h2>
+    ${set.after_offer_text ? `<p>${esc(set.after_offer_text)}</p>` : ''}
+    ${set.after_offer_code ? `<p>Use code <strong class="code">${esc(set.after_offer_code)}</strong> at checkout. <button class="linkbtn" type="button" data-code="${esc(set.after_offer_code)}" onclick="var b=this;(navigator.clipboard?navigator.clipboard.writeText(b.dataset.code):Promise.reject()).then(function(){b.textContent='Copied'},function(){})">Copy the code</button></p>` : ''}
+    <p class="small">This offer is yours through ${esc(R.pretty(o.lastDay))}.</p>
+    <div class="actions"><a class="btn" href="${esc(set.after_offer_url)}" target="_blank" rel="noopener">Book now</a></div></section>`;
+}
 
 // ---------- seasonal shop note ----------
 async function seasonalHtml(c) {

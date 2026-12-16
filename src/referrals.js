@@ -21,6 +21,13 @@ const SETTING_DEFAULTS = {
   fall_end: '10-31',
   seasonal_shop_url: '',
   season_emails: 'off',
+  after_offer_on: 'off',
+  after_offer_match: '',
+  after_offer_title: '',
+  after_offer_text: '',
+  after_offer_url: '',
+  after_offer_code: '',
+  after_offer_days: '7',
 };
 
 async function getSettings() {

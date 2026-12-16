@@ -69,3 +69,17 @@ test('seasonal shop windows and who gets nudged', () => {
   assert.strictEqual(R.seasonalNudge(tr, 0, 0, '2027-03-10', win), null, 'still in her Transformation');
   assert.strictEqual(R.seasonalNudge({ ...tr, start_date: '2026-10-01' }, 0, 0, '2027-03-10', win).kind, 'graduate');
 });
+
+test('after-session offer: matching sessions, deadline from the session date', () => {
+  const R = require('../src/rules');
+  const s = (title, iso) => ({ title, start: new Date(iso), end: new Date(iso) });
+  const past = [s('Wardrobe appointment', '2027-01-10T20:00:00Z'), s('Closet edit', '2027-01-03T20:00:00Z')];
+  const set = { after_offer_on: 'on', after_offer_url: 'https://x.com', after_offer_days: '7', after_offer_match: '' };
+  assert.deepStrictEqual(R.afterSessionOffer(past, set, '2027-01-12').lastDay, '2027-01-17');
+  assert.strictEqual(R.afterSessionOffer(past, set, '2027-01-18'), null, 'expired');
+  assert.strictEqual(R.afterSessionOffer(past, { ...set, after_offer_match: 'closet' }, '2027-01-09').session.title, 'Closet edit');
+  assert.strictEqual(R.afterSessionOffer(past, { ...set, after_offer_match: 'closet' }, '2027-01-11'), null, 'closet offer ran out Jan 10');
+  assert.strictEqual(R.afterSessionOffer(past, { ...set, after_offer_on: 'off' }, '2027-01-12'), null);
+  assert.strictEqual(R.afterSessionOffer(past, { ...set, after_offer_url: '' }, '2027-01-12'), null);
+  assert.strictEqual(R.afterSessionOffer([], set, '2027-01-12'), null);
+});

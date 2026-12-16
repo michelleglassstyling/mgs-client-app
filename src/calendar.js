@@ -179,6 +179,12 @@ function sessionsFor(email, now = new Date()) {
   if (!e) return [];
   return state.sessions.filter((x) => x.guests.includes(e) && x.end.getTime() > now.getTime() - 60 * 60 * 1000);
 }
+// Sessions with this guest that have already ended, newest first.
+function pastSessionsFor(email, now = new Date()) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return [];
+  return state.sessions.filter((x) => x.guests.includes(e) && x.end.getTime() <= now.getTime()).reverse();
+}
 function calendarStatus() { return { connected: Boolean(calendarUrl()), fetchedAt: state.fetchedAt, error: state.error }; }
 
-module.exports = { parseIcsDays, parseIcsSessions, sessionsFor, startCalendar, refresh, calendarDays, calendarStatus };
+module.exports = { parseIcsDays, parseIcsSessions, sessionsFor, pastSessionsFor, startCalendar, refresh, calendarDays, calendarStatus };

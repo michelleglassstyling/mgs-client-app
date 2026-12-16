@@ -308,6 +308,15 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
         <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h2 class="full">After-session offer</h2>
+        <p class="full small">Set this once. After a matching session on your Google Calendar, the client sees this offer in her app until her own deadline, counted from her session date. You never send it by hand.</p>
+        <label class="full">Show the offer<select name="after_offer_on"><option value="off" ${set.after_offer_on !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.after_offer_on === 'on' ? 'selected' : ''}>On</option></select></label>
+        <label class="full">Headline<input name="after_offer_title" value="${esc(set.after_offer_title)}" placeholder="Book your next session and save"></label>
+        ${field('after_offer_text', 'What the offer is', 3, 'For example: 15% off The Evolution when you book within 7 days of your session.')}
+        ${field('after_offer_url', 'Link to book or buy', 0, 'Your Kajabi checkout link. The offer only shows when this is filled in.')}
+        <label>Discount code (optional)<input name="after_offer_code" value="${esc(set.after_offer_code)}" placeholder="THANKYOU15"></label>
+        <label>Days it lasts after her session<input name="after_offer_days" type="number" min="1" max="60" value="${esc(set.after_offer_days)}"></label>
+        <label class="full">Which sessions<input name="after_offer_match" value="${esc(set.after_offer_match)}" placeholder="wardrobe, closet"><span class="small">Leave empty for every session. Or list words from your calendar event titles, separated by commas, and only those sessions get the offer.</span></label>
         <div class="full"><button class="btn">Save settings</button></div>
       </form>`));
   } catch (err) { next(err); }
@@ -321,7 +330,9 @@ router.post('/settings', async (req, res, next) => {
       let v = String(req.body[k] || '').trim();
       if (k.endsWith('_url') && v && !/^https:\/\//i.test(v)) v = '';
       if (/_(start|end)$/.test(k) && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) continue;
-      if (k === 'season_emails') v = v === 'on' ? 'on' : 'off';
+      if (k === 'season_emails' || k === 'after_offer_on') v = v === 'on' ? 'on' : 'off';
+      if (k === 'after_offer_days') v = String(Math.min(60, Math.max(1, parseInt(v, 10) || 7)));
+      if (k === 'after_offer_code') v = v.replace(/\s+/g, '').slice(0, 40);
       values[k] = v;
     }
     await referrals.saveSettings(values);

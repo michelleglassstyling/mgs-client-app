@@ -223,7 +223,25 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
   return graduated ? { kind: 'graduate', ...open } : null;
 }
 
+// ---------- after-session offer ----------
+// The newest ended session that matches the offer's title words (comma separated; empty means
+// any session), and the last day the offer is good for. Null when nothing qualifies.
+function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
+  if (set.after_offer_on !== 'on' || !set.after_offer_url) return null;
+  const days = Math.min(60, Math.max(1, parseInt(set.after_offer_days, 10) || 7));
+  const words = String(set.after_offer_match || '').split(',').map((w) => w.trim().toLowerCase()).filter(Boolean);
+  for (const x of pastSessions) {
+    if (words.length && !words.some((w) => String(x.title).toLowerCase().includes(w))) continue;
+    const sessionDay = x.end.toLocaleDateString('en-CA', { timeZone: tz });
+    const lastDay = addDays(sessionDay, days);
+    if (onDate > lastDay) return null; // the newest match has expired, so older ones have too
+    return { session: x, lastDay };
+  }
+  return null;
+}
+
 module.exports = {
+  afterSessionOffer,
   openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,
   SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
