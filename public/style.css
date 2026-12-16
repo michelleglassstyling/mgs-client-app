@@ -196,3 +196,6 @@ table.todo td.act form { display: inline-block; }
 .homescreen ol { margin: 0 0 1rem 1.2rem; padding: 0; }
 .homescreen li { margin: .4rem 0; }
 .homescreen .shareicon { width: 1em; height: 1.2em; vertical-align: -0.2em; color: #8C6D16; }
+
+/* app name under the logo */
+header.top .lounge { margin: .1rem 0 .3rem; font-family: 'Playfair Display', serif; font-style: italic; font-size: 1.35rem; color: #8C6D16; }

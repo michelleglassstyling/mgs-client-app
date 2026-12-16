@@ -99,14 +99,14 @@ async function sendSignInLink(email, baseUrl, { invite = false } = {}) {
   if (invite) {
     await send({
       to: email,
-      subject: 'Your private client app is ready',
-      text: `Hi there,\n\nYour private Michelle Glass Styling app is ready for you. Tap the link below to sign in. It works for 7 days.\n\n${link}\n\nPlease use this same email for your Hue & Stripe closet and your Kajabi account, so everything stays connected.\n\nOnce you're in, add the app to your phone's home screen so it's always one tap away.\n\nWith love,\nMichelle`,
+      subject: 'Welcome to The Lounge',
+      text: `Hi there,\n\nThe Lounge, your private client app with me, is ready for you. Tap the link below to sign in. It works for 7 days.\n\n${link}\n\nPlease use this same email for your Hue & Stripe closet and your Kajabi account, so everything stays connected.\n\nOnce you're in, add The Lounge to your phone's home screen so it's always one tap away.\n\nWith love,\nMichelle`,
     });
   } else {
     await send({
       to: email,
-      subject: 'Your sign-in link',
-      text: `Here is your sign-in link for your Michelle Glass Styling app. It works for the next ${LINK_MINUTES} minutes.\n\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
+      subject: 'Your sign-in link for The Lounge',
+      text: `Here is your sign-in link for The Lounge. It works for the next ${LINK_MINUTES} minutes.\n\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
     });
   }
 }
