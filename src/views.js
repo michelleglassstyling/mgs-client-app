@@ -34,4 +34,13 @@ function layout({ title, body, user, admin = false, wide = false }) {
 const sec = (t) => `<h2 class="sec"><span>${esc(t)}</span></h2>`;
 const flash = (msg, kind = 'ok') => (msg ? `<div class="flash ${kind}">${esc(msg)}</div>` : '');
 
-module.exports = { esc, layout, sec, flash };
+// "Tuesday, January 12 at 2:00 PM EST" in the app's time zone.
+function sessionWhen(start) {
+  const tz = process.env.APP_TIMEZONE || 'America/New_York';
+  const day = start.toLocaleDateString('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' });
+  const time = start.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  return `${day} at ${time}`;
+}
+const isWardrobe = (title) => /wardrobe/i.test(String(title || ''));
+
+module.exports = { sessionWhen, isWardrobe, esc, layout, sec, flash };

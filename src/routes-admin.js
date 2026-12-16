@@ -1,7 +1,7 @@
 const express = require('express');
 const R = require('./rules');
 const db = require('./db');
-const { layout, esc, sec, flash } = require('./views');
+const { layout, esc, sec, flash, sessionWhen } = require('./views');
 const { sendSignInLink } = require('./auth');
 const { send } = require('./email');
 const calendar = require('./calendar');
@@ -153,6 +153,13 @@ router.get('/clients/:id', async (req, res, next) => {
       return `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${status} · sent ${esc(R.prettyShort(r.created_at.toISOString().slice(0, 10)))}</span></div>${lines}<div class="actions inline">${buttons.join('')}</div></div>`;
     }).join('') : '<p class="small">No requests yet.</p>';
 
+    if (calendar.calendarStatus().connected) {
+      const sessions = calendar.sessionsFor(c.email);
+      body += sec('Upcoming sessions');
+      body += sessions.length
+        ? `<div class="tablewrap"><table><tbody>${sessions.map((x) => `<tr><td>${esc(sessionWhen(x.start))}</td><td>${esc(x.title)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<p class="small">None found. Sessions show up here and in her app when you add ${esc(c.email)} as a guest on the Google Calendar event.</p>`;
+    }
     body += sec('Her details');
     body += clientForm(c, `/admin/clients/${c.id}`, 'Save changes');
 

@@ -120,3 +120,7 @@ tr:last-child td { border-bottom: 0; }
   .btn { width: 100%; }
   .actions.inline .btn, .actions.inline form { width: 100%; }
 }
+
+/* Sessions from Google Calendar */
+.card.session .dates { color: #8C6D16; font-weight: 700; margin: .2rem 0 .6rem; opacity: 1; }
+.card.session .btn { margin: 0 0 .4rem; }

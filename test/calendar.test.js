@@ -45,3 +45,29 @@ test('cancelled events are skipped and folded lines are joined', () => {
     + 'BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270302\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n', NY);
   assert.deepStrictEqual(out, [{ day: '2027-03-01', note: 'Spring break' }]);
 });
+
+const { parseIcsSessions } = require('../src/calendar');
+
+test('sessions: guests are matched by email, declined guests and cancelled events are left out', () => {
+  const list = parseIcsSessions(ics([
+    ev(['DTSTART:20270112T190000Z', 'DTEND:20270112T200000Z', 'SUMMARY:Wardrobe appointment',
+      'ORGANIZER:mailto:michelle@example.com',
+      'ATTENDEE;CN=Sarah;PARTSTAT=ACCEPTED:mailto:Sarah@Example.com',
+      'X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij']),
+    ev(['DTSTART;TZID=America/New_York:20270105T100000', 'DTEND;TZID=America/New_York:20270105T103000', 'SUMMARY:Quarterly call',
+      'ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:sarah@example.com', 'ATTENDEE;PARTSTAT=DECLINED:mailto:pat@example.com',
+      'LOCATION:https://us02web.zoom.us/j/123456789']),
+    ev(['DTSTART:20270120T190000Z', 'SUMMARY:Cancelled', 'STATUS:CANCELLED', 'ATTENDEE:mailto:sarah@example.com']),
+    ev(['DTSTART:20270121T190000Z', 'SUMMARY:Dentist']),
+  ]));
+  assert.deepStrictEqual(list.map((x) => x.title), ['Quarterly call', 'Wardrobe appointment']);
+  assert.strictEqual(list[0].start.toISOString(), '2027-01-05T15:00:00.000Z'); // 10am Eastern
+  assert.deepStrictEqual(list[0].guests, ['sarah@example.com']);
+  assert.strictEqual(list[0].link, 'https://us02web.zoom.us/j/123456789');
+  assert.strictEqual(list[1].link, 'https://meet.google.com/abc-defg-hij');
+});
+
+test('summer times convert with daylight saving', () => {
+  const [x] = parseIcsSessions(ics([ev(['DTSTART;TZID=America/New_York:20270715T140000', 'SUMMARY:Call', 'ATTENDEE:mailto:a@b.com'])]));
+  assert.strictEqual(x.start.toISOString(), '2027-07-15T18:00:00.000Z');
+});

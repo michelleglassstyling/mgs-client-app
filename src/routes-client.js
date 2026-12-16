@@ -1,7 +1,8 @@
 const express = require('express');
 const R = require('./rules');
 const db = require('./db');
-const { layout, esc, sec, flash } = require('./views');
+const { layout, esc, sec, flash, sessionWhen, isWardrobe } = require('./views');
+const calendar = require('./calendar');
 const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
 const { notifyMichelle } = require('./email');
 
@@ -116,6 +117,7 @@ router.get('/', requireClient, async (req, res, next) => {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
         <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
         <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      body += sessionsHtml(c);
       return res.send(layout({ title: 'Home', body, user: req }));
     }
 
@@ -133,6 +135,8 @@ router.get('/', requireClient, async (req, res, next) => {
       <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
       ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
     </section>`;
+
+    body += sessionsHtml(c);
 
     body += sec('What you have left');
     body += `<section class="allow">${list.map((a) => `
@@ -162,6 +166,23 @@ router.get('/', requireClient, async (req, res, next) => {
     res.send(layout({ title: 'Home', body, user: req }));
   } catch (err) { next(err); }
 });
+
+// ---------- sessions from Michelle's Google Calendar ----------
+function sessionsHtml(c) {
+  if (!calendar.calendarStatus().connected) return '';
+  const list = calendar.sessionsFor(c.email);
+  let html = sec('Your sessions');
+  if (!list.length) return html + '<p class="small">Your next session will show up here as soon as it is on my calendar.</p>';
+  html += list.map((x) => `<div class="card session">
+    <div class="prow"><strong>${esc(x.title)}</strong></div>
+    <p class="dates">${esc(sessionWhen(x.start))}</p>
+    ${x.link ? `<p><a class="btn sm" href="${esc(x.link)}" target="_blank" rel="noopener">Join the session</a></p>` : ''}
+    <p class="small">${isWardrobe(x.title)
+      ? 'Your wardrobe appointment is timed around your return windows, so it stays on the date we set together. If something urgent comes up, send me a Voxer and we will figure it out.'
+      : 'If you need a different time, send me a Voxer and I will find another spot for you.'}</p>
+  </div>`).join('');
+  return html;
+}
 
 // ---------- mini shop ----------
 async function lockedPage(req, res, item, reason) {
