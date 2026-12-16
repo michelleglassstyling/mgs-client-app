@@ -34,6 +34,7 @@ function cleanClient(body) {
     payment_status: body.payment_status === 'paused' ? 'paused' : 'active',
     hue_url: String(body.hue_url || '').trim() || null,
     notes: String(body.notes || '').trim() || null,
+    show_evolution: body.show_evolution === 'on',
   };
   if (R.LEVELS[c.level].evolution && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
   return c;
@@ -48,6 +49,7 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
     <label>Start date (first payment)<input type="date" name="start_date" value="${esc(c.start_date)}"></label>
     <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">Leave blank and the app sets it 12 months after the start date.</span></label>
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
+    <label class="full check"><input type="checkbox" name="show_evolution" ${c.show_evolution === false ? '' : 'checked'}> Suggest The Evolution to her<span class="small">Untick this and she never sees The Evolution in her app, as a first year or a renewal. Nothing tells her it is off.</span></label>
     <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
     ${referrerOptions ? `<label class="full">Referred by<select name="referred_by"><option value="">Nobody, or I am not sure</option>${referrerOptions}</select><span class="small">If a friend's referral link sent her, the app finds it by her email. Choose a name here when she used a different email.</span></label>` : ''}
     <div class="full"><button class="btn">${esc(button)}</button></div>
@@ -115,8 +117,8 @@ router.post('/clients', async (req, res, next) => {
     if (!c.name || !c.email) return res.redirect('/admin/clients/new');
     const existing = await db.clientByEmail(c.email);
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
-    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes]);
+    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution]);
     const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
     const msg = referrer
       ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
@@ -148,6 +150,19 @@ router.get('/clients/:id', async (req, res, next) => {
     if (c.payment_status === 'paused') body += `<div class="flash warn">Paused. Her request forms are locked, and her end date stays ${esc(R.prettyShort(c.end_date))}.</div>`;
 
     if (!evo) {
+      const m = await usage.withMilestones(c);
+      const until = R.voxerUntil(m);
+      const steps = R.nextSteps(m, t);
+      const evoNote = c.show_evolution === false ? 'Off for her. She will not see The Evolution.'
+        : steps.evolution ? 'Showing in her app now.'
+        : 'Shows once her Style Bible is in her documents, or once her Voxer weeks end.';
+      body += sec('Where she is');
+      body += `<div class="tablewrap"><table><tbody>
+        <tr><th>Wardrobe appointment</th><td>${m.wardrobe_on ? esc(R.pretty(m.wardrobe_on)) : 'Not on your calendar yet'}</td></tr>
+        <tr><th>Voxer open through</th><td>${until ? esc(R.pretty(until)) : 'Add her start date'}${m.wardrobe_on ? '' : ' <span class="small">(90 days after her start until her wardrobe appointment is booked)</span>'}</td></tr>
+        <tr><th>Style Bible</th><td>${m.bible_on ? `Added ${esc(R.pretty(m.bible_on))}` : 'Not added yet'}</td></tr>
+        <tr><th>The Evolution</th><td>${esc(evoNote)}</td></tr>
+      </tbody></table></div>`;
       body += sec('Move her to The Evolution');
       body += `<form method="post" action="/admin/clients/${c.id}/evolve" class="grid2">
         <label>Her first Evolution payment date<input type="date" name="start_date" required value="${t}"></label>
@@ -228,8 +243,8 @@ router.post('/clients/:id', async (req, res, next) => {
     const c = cleanClient(req.body);
     const other = await db.clientByEmail(c.email);
     if (other && String(other.id) !== String(req.params.id)) return back(res, req.params.id, 'Another client already uses that email.');
-    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8 WHERE id=$9',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, req.params.id]);
+    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9 WHERE id=$10',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, req.params.id]);
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });

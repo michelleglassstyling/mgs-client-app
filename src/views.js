@@ -16,7 +16,7 @@ function layout({ title, body, user, admin = false, wide = false }) {
 <title>${esc(title)} · Michelle Glass Styling</title>
 <meta name="theme-color" content="#FAF7F2">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MGS">

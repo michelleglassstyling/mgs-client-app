@@ -44,7 +44,8 @@ async function sendSeasonalEmails(onDate = R.today()) {
   const key = `seasonal-${open.start.slice(0, 4)}-${open.season}`;
   const { rows: clients } = await db.q('SELECT * FROM clients WHERE id NOT IN (SELECT client_id FROM nudges_sent WHERE key=$1)', [key]);
   let sent = 0;
-  for (const c of clients) {
+  for (const row of clients) {
+    const c = await usage.withMilestones(row);
     const nudge = await nudgeFor(c, set, onDate);
     if (!nudge) continue;
     const { rowCount } = await db.q('INSERT INTO nudges_sent (client_id, key) VALUES ($1,$2) ON CONFLICT DO NOTHING', [c.id, key]);

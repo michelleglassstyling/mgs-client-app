@@ -174,3 +174,9 @@ label.check input { width: 20px; height: 20px; min-height: 0; accent-color: var(
 .journey .when { display: block; font-size: 15px; font-style: italic; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .card.doc h3, .homescreen h3 { margin-top: 0; }
+
+/* review prompts */
+.review ul.prompts { margin: 0 0 1.2rem 1.2rem; padding: 0; }
+.review ul.prompts li { margin: .35rem 0; font-style: italic; }
+label.full.check { flex-direction: row; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+label.full.check .small { flex-basis: 100%; }

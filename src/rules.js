@@ -172,8 +172,24 @@ const SESSION_TYPES = [
   { key: 'consultation', match: /consult/i, minutes: 60 },
 ];
 
-// Voxer comes with The Transformation for about a month; six weeks after she starts, she has graduated.
-const isGraduate = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date) && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
+// A Transformation client graduates on the day of her wardrobe appointment (from Michelle's calendar,
+// past or booked). Voxer stays open for three weeks after it. With no wardrobe appointment on the
+// calendar, the app treats day 90 after her start as the wardrobe day so nothing stays open forever.
+const VOXER_AFTER_WARDROBE_DAYS = 21;
+const WARDROBE_FALLBACK_DAYS = 90;
+function wardrobeOn(client, sessions = [], tz = 'America/New_York') {
+  if (!client.start_date) return null;
+  const days = sessions.filter((x) => !x.noAppt && /wardrobe/i.test(String(x.title || '')))
+    .map((x) => x.start.toLocaleDateString('en-CA', { timeZone: tz }))
+    .filter((d) => d >= client.start_date).sort();
+  return days[0] || null;
+}
+const isTransformation = (client) => Boolean(LEVELS[client.level]) && !LEVELS[client.level].evolution;
+const graduateOn = (client) => (!isTransformation(client) || !client.start_date ? null
+  : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
+const isGraduate = (client, onDate) => { const g = graduateOn(client); return Boolean(g) && onDate >= g; };
+const voxerUntil = (client) => { const g = graduateOn(client); return g ? addDays(g, VOXER_AFTER_WARDROBE_DAYS) : null; };
+const voxerOpen = (client, onDate) => { const u = voxerUntil(client); return !u || onDate <= u; };
 
 // When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
 // wardrobe appointment, or the day her Evolution year ends.
@@ -269,7 +285,6 @@ function openSeason(onDate, win) {
 }
 
 // Transformation clients count as graduates about six weeks after they start.
-const GRADUATE_AFTER_DAYS = 42;
 
 // Which seasonal shop nudge a client should see on a date, if any:
 // 'evolution' (use one of hers), 'graduate' (book the standalone shop) or null.
@@ -284,7 +299,7 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
     if (usedThisSeason > 0 || seasonalLeft <= 0) return null;
     return { kind: 'evolution', ...open };
   }
-  const graduated = ended || (client.start_date && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS);
+  const graduated = ended || isGraduate(client, onDate);
   return graduated ? { kind: 'graduate', ...open } : null;
 }
 
@@ -312,17 +327,22 @@ const RENEW_WINDOW_DAYS = 60;
 // What a client sees about her next step: { renew, evolution, more } flags.
 // renew: Evolution client in the last 60 days of her year or up to 60 days after it ends.
 // evolution: a Transformation graduate. more: anyone who has finished a package.
+// show_evolution is Michelle's switch on each client: when it is off, she never sees The Evolution
+// (a first year or a renewal). The Evolution appears for a graduate once her Style Bible is in
+// My Documents (bible_on), or once her Voxer weeks are over, whichever comes first.
 function nextSteps(client, onDate) {
   const lvl = LEVELS[client.level];
   if (!lvl) return { renew: false, evolution: false, more: false };
+  const suggest = client.show_evolution !== false;
   if (lvl.evolution) {
     if (!client.end_date) return { renew: false, evolution: false, more: false };
     const toEnd = daysBetween(onDate, client.end_date);
     const ended = onDate > client.end_date;
-    return { renew: toEnd <= RENEW_WINDOW_DAYS && toEnd >= -RENEW_WINDOW_DAYS, evolution: false, more: ended };
+    return { renew: suggest && toEnd <= RENEW_WINDOW_DAYS && toEnd >= -RENEW_WINDOW_DAYS, evolution: false, more: ended };
   }
-  const graduated = Boolean(client.start_date) && daysBetween(client.start_date, onDate) >= GRADUATE_AFTER_DAYS;
-  return { renew: false, evolution: graduated, more: graduated };
+  const graduated = isGraduate(client, onDate);
+  const ready = Boolean(client.bible_on) || !voxerOpen(client, onDate);
+  return { renew: false, evolution: suggest && graduated && ready, more: graduated, voxerUntil: voxerUntil(client) };
 }
 
 module.exports = {
@@ -330,7 +350,8 @@ module.exports = {
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
   nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
-  openSeason, seasonalNudge, GRADUATE_AFTER_DAYS,
+  openSeason, seasonalNudge,
+  wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_WARDROBE_DAYS, WARDROBE_FALLBACK_DAYS,
   SESSION_TYPES, sessionMinutes, prettyLength,
   LEVELS, ITEMS, ITEM, TRANSFORMATION_INCLUDES, OCCASION_TYPES, PICKS_BUSINESS_DAYS,
   addDays, addMonths, daysBetween, isValidDate, today, pretty, prettyShort,

@@ -17,6 +17,12 @@ const first = (name) => String(name || '').trim().split(/\s+/)[0];
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
   return `<a class="${cls}" href="${esc(voxer())}" target="_blank" rel="noopener">${esc(label)}</a>`;
 }
+// After her wardrobe appointment, a Transformation client sees how long Voxer stays open.
+function voxerLine(c) {
+  const until = R.voxerUntil(c);
+  if (!until || !R.isGraduate(c, R.today()) || !R.voxerOpen(c, R.today()) || R.nextSteps(c, R.today()).evolution) return '';
+  return `<p class="small center">Voxer is open for you through ${esc(R.pretty(until))}.</p>`;
+}
 async function libraryLine() {
   const set = await referrals.getSettings();
   return set.library_url ? `<p class="library center">Own any of my courses or products? <a href="${esc(set.library_url)}" target="_blank" rel="noopener">Log in here</a>.</p>` : '';
@@ -43,12 +49,15 @@ function blockMessage(reason, client, item) {
   }
 }
 
-function requireClient(req, res, next) {
+async function requireClient(req, res, next) {
   // Michelle previewing a client's app: she can look, but nothing she submits is saved.
   if (req.previewing && (req.method !== 'GET' || req.path === '/review')) {
     return res.send(layout({ title: 'Preview', user: req, body: `<section class="card lux center"><h1>This is a preview</h1><p>Nothing is sent or saved while you are viewing ${esc(first(req.member.name))}'s app.</p><a class="btn" href="/">Back to her app</a></section>` }));
   }
-  if (req.member) return next();
+  if (req.member) {
+    try { req.member = await usage.withMilestones(req.member); } catch (err) { return next(err); }
+    return next();
+  }
   if (req.isAdmin) return res.redirect('/admin');
   return res.redirect('/signin');
 }
@@ -148,7 +157,7 @@ router.get('/', requireClient, async (req, res, next) => {
     let body = '';
     if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
-        <div class="actions">${hueBtn(c)}${R.isGraduate(c, R.today()) ? '' : voxerBtn()}</div>`;
+        <div class="actions">${hueBtn(c)}${R.voxerOpen(c, R.today()) ? voxerBtn() : ''}</div>${voxerLine(c)}`;
     } else {
       const t = R.today();
       const ended = c.end_date && t > c.end_date;
@@ -319,8 +328,10 @@ async function nextStepsHtml(c) {
     const btn = set.evolution_url
       ? `<a class="btn" href="${esc(set.evolution_url)}" target="_blank" rel="noopener">Learn about The Evolution</a>`
       : `<a class="btn" href="${esc(set.call_url)}" target="_blank" rel="noopener">Book a call to talk about it</a>`;
+    const until = steps.voxerUntil && R.today() <= steps.voxerUntil
+      ? `<p>Your Voxer access with me is open through ${esc(R.pretty(steps.voxerUntil))}. If you would like to keep me close after that, The Evolution is how we do it.</p>` : '';
     top = `<section class="card lux nudge"><p class="eyebrow">Your next step</p><h2>The Evolution</h2>
-      <p>${esc(set.evolution_text)}</p><div class="actions">${btn}</div></section>`;
+      <p>${esc(set.evolution_text)}</p>${until}<div class="actions">${btn}</div></section>`;
   }
   let bottom = '';
   if (steps.more) {
@@ -406,6 +417,12 @@ async function reviewHtml(c) {
   if (rows.length) return '';
   return `<section class="card lux review"><p class="eyebrow">A small favor</p><h2>Would you share your story?</h2>
     <p>When a woman is deciding whether to invest in herself, reading about another woman's experience is often what helps her take a chance on herself. If our time together made a difference for you, a few words in a Google review could be the encouragement she needs. It takes about two minutes.</p>
+    <p>If you are not sure where to start, any of these will help her picture it:</p>
+    <ul class="prompts">
+      <li>What was getting dressed like before we worked together, and what is it like now?</li>
+      <li>What has changed in your everyday life since then?</li>
+      <li>What was it like working with me?</li>
+    </ul>
     <div class="actions"><a class="btn" href="/review" target="_blank" rel="noopener">Write a Google review</a></div>
     <form method="post" action="/review/done" class="center"><button class="linkbtn">I already left one</button></form></section>`;
 }

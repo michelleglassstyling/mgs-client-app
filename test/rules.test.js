@@ -67,7 +67,7 @@ test('seasonal shop windows and who gets nudged', () => {
 
   const tr = { level: 'transformation', start_date: '2027-02-20', payment_status: 'active' };
   assert.strictEqual(R.seasonalNudge(tr, 0, 0, '2027-03-10', win), null, 'still in her Transformation');
-  assert.strictEqual(R.seasonalNudge({ ...tr, start_date: '2026-10-01' }, 0, 0, '2027-03-10', win).kind, 'graduate');
+  assert.strictEqual(R.seasonalNudge({ ...tr, wardrobe_on: '2027-02-01' }, 0, 0, '2027-03-10', win).kind, 'graduate');
 });
 
 test('after-session offer: matching sessions, deadline from the session date', () => {
@@ -91,9 +91,29 @@ test('next steps: renew near the end of an Evolution year, Evolution and more of
   assert.deepStrictEqual(R.nextSteps(evo, '2027-01-15'), { renew: true, evolution: false, more: false });
   assert.deepStrictEqual(R.nextSteps(evo, '2027-03-20'), { renew: true, evolution: false, more: true });
   assert.deepStrictEqual(R.nextSteps(evo, '2027-06-01'), { renew: false, evolution: false, more: true });
-  const tr = { level: 'transformation', start_date: '2027-01-01' };
-  assert.deepStrictEqual(R.nextSteps(tr, '2027-01-20'), { renew: false, evolution: false, more: false });
-  assert.deepStrictEqual(R.nextSteps(tr, '2027-02-15'), { renew: false, evolution: true, more: true });
+  const tr = { level: 'transformation', start_date: '2027-01-01', wardrobe_on: '2027-02-10' };
+  const pick = (x) => ({ evolution: x.evolution, more: x.more });
+  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-02-05')), { evolution: false, more: false }, 'before her wardrobe day');
+  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-02-12')), { evolution: false, more: true }, 'graduated, no Style Bible yet');
+  assert.deepStrictEqual(pick(R.nextSteps({ ...tr, bible_on: '2027-02-20' }, '2027-02-20')), { evolution: true, more: true }, 'Style Bible added');
+  assert.deepStrictEqual(pick(R.nextSteps(tr, '2027-03-04')), { evolution: true, more: true }, 'Voxer weeks are over');
+  assert.deepStrictEqual(pick(R.nextSteps({ ...tr, bible_on: '2027-02-20', show_evolution: false }, '2027-03-04')), { evolution: false, more: true }, 'switched off');
+  assert.strictEqual(R.nextSteps({ ...evo, show_evolution: false }, '2027-01-15').renew, false, 'no renewal when switched off');
+  assert.strictEqual(R.nextSteps(tr, '2027-02-12').voxerUntil, '2027-03-03');
+});
+
+test('wardrobe day drives graduation and Voxer', () => {
+  const R = require('../src/rules');
+  const at = (iso, title) => ({ title, start: new Date(iso) });
+  const c = { level: 'transformation', start_date: '2027-01-01' };
+  assert.strictEqual(R.wardrobeOn(c, [at('2026-12-01T15:00:00Z', 'Wardrobe - Old'), at('2027-02-10T15:00:00Z', 'Wardrobe Appointment - Sam'), at('2027-02-01T15:00:00Z', 'Closet session')]), '2027-02-10');
+  assert.strictEqual(R.wardrobeOn(c, []), null);
+  assert.strictEqual(R.voxerUntil({ ...c, wardrobe_on: '2027-02-10' }), '2027-03-03');
+  assert.strictEqual(R.voxerOpen({ ...c, wardrobe_on: '2027-02-10' }, '2027-03-03'), true);
+  assert.strictEqual(R.voxerOpen({ ...c, wardrobe_on: '2027-02-10' }, '2027-03-04'), false);
+  assert.strictEqual(R.isGraduate(c, '2027-03-31'), false, 'no wardrobe on the calendar: 90 days');
+  assert.strictEqual(R.isGraduate(c, '2027-04-01'), true);
+  assert.strictEqual(R.voxerUntil({ level: 'evolution_sd', start_date: '2027-01-01' }), null);
 });
 
 test('calendar sessions count toward the Evolution year', () => {

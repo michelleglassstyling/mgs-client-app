@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS days_off (
 );
 
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS ref_code TEXT;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS show_evolution BOOLEAN NOT NULL DEFAULT true;
 CREATE UNIQUE INDEX IF NOT EXISTS clients_ref_code_idx ON clients (ref_code);
 
 -- A friend a client sent to Michelle. status: interested -> client.

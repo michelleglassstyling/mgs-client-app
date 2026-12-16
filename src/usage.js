@@ -37,4 +37,17 @@ function calendarHistory(client) {
     .filter((h) => h.day >= client.start_date && (!client.end_date || h.day <= client.end_date));
 }
 
-module.exports = { usedFor, fromCalendar, calendarCount, calendarHistory };
+// The client plus two dates the app works out on its own: wardrobe_on (her wardrobe appointment,
+// from the calendar, done or booked) and bible_on (the day her Style Bible went into My Documents).
+async function withMilestones(client) {
+  if (!client) return client;
+  const out = { ...client, wardrobe_on: null, bible_on: null };
+  if (calendar.calendarStatus().connected) {
+    out.wardrobe_on = R.wardrobeOn(client, [...calendar.pastSessionsFor(client.email), ...calendar.sessionsFor(client.email)], tz());
+  }
+  const { rows: [b] } = await db.q("SELECT to_char(MIN(created_at) AT TIME ZONE $2, 'YYYY-MM-DD') AS d FROM documents WHERE client_id=$1 AND title ~* 'bible'", [client.id, tz()]);
+  out.bible_on = (b && b.d) || null;
+  return out;
+}
+
+module.exports = { usedFor, fromCalendar, calendarCount, calendarHistory, withMilestones };
