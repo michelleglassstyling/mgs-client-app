@@ -1,0 +1,51 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const R = require('../src/rules');
+
+test('end date is 12 months after the start', () => {
+  assert.equal(R.addMonths('2026-12-16', 12), '2027-12-16');
+  assert.equal(R.addMonths('2028-02-29', 12), '2029-02-28');
+});
+
+test('business days skip weekends and federal holidays', () => {
+  // Friday Dec 18, 2026 + 5 business days skips the weekend and Christmas (Fri Dec 25)
+  assert.equal(R.addBusinessDays('2026-12-18', 5), '2026-12-28');
+  // Wednesday Nov 25, 2026: Thanksgiving is Thu Nov 26
+  assert.equal(R.addBusinessDays('2026-11-25', 1), '2026-11-27');
+});
+
+test('business days skip custom days off', () => {
+  assert.equal(R.addBusinessDays('2027-03-01', 1, new Set(['2027-03-02'])), '2027-03-03');
+});
+
+test('observed holidays move off weekends', () => {
+  // July 4, 2026 is a Saturday, observed Friday July 3
+  assert.ok(R.federalHolidays(2026).some((h) => h.day === '2026-07-03'));
+});
+
+test('allowances by level', () => {
+  const sd = R.allowances('evolution_sd', { mini_shop: 3 });
+  assert.equal(sd.find((a) => a.key === 'style_development').total, 1);
+  assert.equal(sd.find((a) => a.key === 'mini_shop').left, 1);
+  const grad = R.allowances('evolution_grad', {});
+  assert.equal(grad.find((a) => a.key === 'style_development'), undefined);
+  assert.deepEqual(R.allowances('transformation', {}), []);
+});
+
+test('request rules: paused, ended, none left', () => {
+  const c = { level: 'evolution_sd', start_date: '2026-12-16', end_date: '2027-12-16', payment_status: 'active' };
+  assert.equal(R.requestBlock(c, 'mini_shop', {}, '2027-01-10'), null);
+  assert.equal(R.requestBlock({ ...c, payment_status: 'paused' }, 'mini_shop', {}, '2027-01-10'), 'paused');
+  assert.equal(R.requestBlock(c, 'mini_shop', {}, '2027-12-17'), 'ended');
+  assert.equal(R.requestBlock(c, 'mini_shop', { mini_shop: 4 }, '2027-01-10'), 'none_left');
+  assert.equal(R.requestBlock(c, 'mini_shop', {}, '2026-12-01'), 'not_started');
+  assert.equal(R.requestBlock({ ...c, level: 'transformation' }, 'mini_shop', {}, '2027-01-10'), 'not_evolution');
+});
+
+test('occasion lead times', () => {
+  assert.equal(R.occasionCheck('event', '2027-01-27', '2026-12-16').ok, true); // exactly 6 weeks
+  assert.equal(R.occasionCheck('event', '2027-01-26', '2026-12-16').ok, false);
+  assert.equal(R.occasionCheck('trip_shop', '2027-01-13', '2026-12-16').ok, true); // 4 weeks
+  assert.equal(R.occasionCheck('trip_pack', '2026-12-29', '2026-12-16').ok, false); // under 2 weeks
+  assert.equal(R.occasionCheck('trip_pack', '2026-12-30', '2026-12-16').ok, true);
+});

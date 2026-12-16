@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#FAF7F2"/>
+  <rect x="40" y="40" width="432" height="432" fill="none" stroke="#D4AF37" stroke-width="6"/>
+  <rect x="58" y="58" width="396" height="396" fill="none" stroke="#D4AF37" stroke-width="2"/>
+  <text x="256" y="300" text-anchor="middle" font-family="Playfair Display, Georgia, serif" font-style="italic" font-size="190" fill="#3B2B20">MG</text>
+  <path d="M176 352h160" stroke="#D4AF37" stroke-width="4"/>
+  <path d="M256 340l10 12-10 12-10-12z" fill="#D4AF37"/>
+</svg>

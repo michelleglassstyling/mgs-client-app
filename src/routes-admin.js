@@ -1,0 +1,277 @@
+const express = require('express');
+const R = require('./rules');
+const db = require('./db');
+const { layout, esc, sec, flash } = require('./views');
+const { sendSignInLink } = require('./auth');
+const { send } = require('./email');
+
+const router = express.Router();
+const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+
+router.use((req, res, next) => {
+  if (req.isAdmin) return next();
+  if (req.client) return res.redirect('/');
+  return res.redirect('/signin');
+});
+
+const page = (req, title, body) => layout({ title, body, user: req, admin: true, wide: true });
+const levelName = (lvl) => { const l = R.LEVELS[lvl]; return l ? `${l.title}${l.sub ? ` (${l.sub})` : ''}` : lvl; };
+const levelOptions = (cur) => Object.keys(R.LEVELS).map((k) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(levelName(k))}</option>`).join('');
+
+function cleanClient(body) {
+  const c = {
+    name: String(body.name || '').trim(),
+    email: String(body.email || '').trim().toLowerCase(),
+    level: R.LEVELS[body.level] ? body.level : 'transformation',
+    start_date: R.isValidDate(body.start_date) ? body.start_date : null,
+    end_date: R.isValidDate(body.end_date) ? body.end_date : null,
+    payment_status: body.payment_status === 'paused' ? 'paused' : 'active',
+    hue_url: String(body.hue_url || '').trim() || null,
+    notes: String(body.notes || '').trim() || null,
+  };
+  if (R.LEVELS[c.level].evolution && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
+  return c;
+}
+
+function clientForm(c = {}, action, button) {
+  return `<form method="post" action="${action}" class="grid2">
+    <label>Name<input name="name" required value="${esc(c.name)}"></label>
+    <label>Email<input type="email" name="email" required value="${esc(c.email)}"></label>
+    <label>Level<select name="level">${levelOptions(c.level)}</select></label>
+    <label>Payment status<select name="payment_status"><option value="active" ${c.payment_status !== 'paused' ? 'selected' : ''}>Active</option><option value="paused" ${c.payment_status === 'paused' ? 'selected' : ''}>Paused</option></select></label>
+    <label>Start date (first payment)<input type="date" name="start_date" value="${esc(c.start_date)}"></label>
+    <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">Leave blank and the app sets it 12 months after the start date.</span></label>
+    <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
+    <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
+    <div class="full"><button class="btn">${esc(button)}</button></div>
+  </form>`;
+}
+
+// ---------- client list ----------
+router.get('/', async (req, res, next) => {
+  try {
+    const { rows: clients } = await db.q('SELECT * FROM clients ORDER BY (level = \'transformation\'), end_date NULLS LAST, name');
+    const { rows: used } = await db.q('SELECT client_id, item, SUM(amount)::int AS used FROM usage GROUP BY client_id, item');
+    const { rows: open } = await db.q("SELECT r.*, c.name FROM requests r JOIN clients c ON c.id=r.client_id WHERE r.status <> 'done' ORDER BY COALESCE(r.due_on, r.created_at::date)");
+    const usedMap = {};
+    for (const u of used) (usedMap[u.client_id] ||= {})[u.item] = u.used;
+    const t = R.today();
+
+    let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a></div></div>`;
+    body += flash(req.query.msg);
+
+    if (open.length) {
+      body += sec('Waiting on you');
+      body += `<div class="tablewrap"><table><thead><tr><th>Client</th><th>Request</th><th>Status</th><th>Due</th></tr></thead><tbody>${open.map((r) => `
+        <tr><td><a href="/admin/clients/${r.client_id}">${esc(r.name)}</a></td>
+        <td>${r.kind === 'mini_shop' ? 'Mini shop' : `Occasion Styling: ${esc(R.OCCASION_TYPES[r.details.type]?.label || '')}`}</td>
+        <td>${r.status === 'picks_ready' ? 'Picks ready, waiting on her' : 'New'}</td>
+        <td>${r.kind === 'mini_shop' ? `Picks by ${esc(R.prettyShort(r.due_on))}` : `Date ${esc(R.prettyShort(r.details.date))}`}</td></tr>`).join('')}</tbody></table></div>`;
+    }
+
+    body += sec('All clients');
+    if (!clients.length) body += '<p>No clients yet. Add your first one to get started.</p>';
+    else {
+      body += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Level</th><th>End date</th><th>Payment</th><th>Left this year</th></tr></thead><tbody>${clients.map((c) => {
+        const list = R.allowances(c.level, usedMap[c.id] || {});
+        const ended = c.end_date && t > c.end_date;
+        return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a></td>
+          <td>${esc(levelName(c.level))}</td>
+          <td>${c.end_date ? esc(R.prettyShort(c.end_date)) + (ended ? ' <span class="tag">ended</span>' : '') : ''}</td>
+          <td>${c.payment_status === 'paused' ? '<span class="tag warn">Paused</span>' : 'Active'}</td>
+          <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : 'Transformation package'}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    }
+    res.send(page(req, 'Admin', body));
+  } catch (err) { next(err); }
+});
+
+// ---------- add a client ----------
+router.get('/clients/new', (req, res) => {
+  res.send(page(req, 'Add a client', `<a class="back" href="/admin">Back</a><h1>Add a client</h1>${clientForm({ level: 'evolution_sd', start_date: R.today() }, '/admin/clients', 'Save client')}`));
+});
+
+router.post('/clients', async (req, res, next) => {
+  try {
+    const c = cleanClient(req.body);
+    if (!c.name || !c.email) return res.redirect('/admin/clients/new');
+    const existing = await db.clientByEmail(c.email);
+    if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
+    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes]);
+    res.redirect(`/admin/clients/${row.id}?msg=${encodeURIComponent('Client saved. Send her an invitation when you are ready.')}`);
+  } catch (err) { next(err); }
+});
+
+// ---------- one client ----------
+router.get('/clients/:id', async (req, res, next) => {
+  try {
+    const c = await db.clientById(req.params.id);
+    if (!c) return res.redirect('/admin');
+    const used = await db.usedByItem(c.id);
+    const list = R.allowances(c.level, used);
+    const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
+    const { rows: hist } = await db.q('SELECT * FROM usage WHERE client_id=$1 ORDER BY happened_on DESC, id DESC', [c.id]);
+    const evo = R.LEVELS[c.level].evolution;
+    const t = R.today();
+
+    let body = `<a class="back" href="/admin">All clients</a>
+      <div class="prow"><h1>${esc(c.name)}</h1><span>${esc(levelName(c.level))}</span></div>${flash(req.query.msg)}
+      <div class="actions inline">
+        <form method="post" action="/admin/clients/${c.id}/invite"><button class="btn">Send her a sign-in invitation</button></form>
+        <form method="post" action="/admin/clients/${c.id}/payment"><input type="hidden" name="to" value="${c.payment_status === 'paused' ? 'active' : 'paused'}"><button class="btn ghost">${c.payment_status === 'paused' ? 'Resume her account' : 'Pause for a failed payment'}</button></form>
+      </div>`;
+
+    if (c.payment_status === 'paused') body += `<div class="flash warn">Paused. Her request forms are locked, and her end date stays ${esc(R.prettyShort(c.end_date))}.</div>`;
+
+    if (!evo) {
+      body += sec('Move her to The Evolution');
+      body += `<form method="post" action="/admin/clients/${c.id}/evolve" class="grid2">
+        <label>Her first Evolution payment date<input type="date" name="start_date" required value="${t}"></label>
+        <div><p class="small">She keeps her history. Style Development is skipped because she has already done it, and her Voxer access becomes year-long.</p><button class="btn">Move to The Evolution</button></div>
+      </form>`;
+    } else {
+      body += sec(`Her year: ${R.prettyShort(c.start_date)} to ${R.prettyShort(c.end_date)}`);
+      body += `<div class="tablewrap"><table><thead><tr><th>Item</th><th>Used</th><th>Left</th><th>Log one</th><th>Adjust</th></tr></thead><tbody>${list.map((a) => `
+        <tr><td><strong>${esc(a.label)}</strong></td><td>${a.used} of ${a.total}</td><td>${a.left}</td>
+        <td><form method="post" action="/admin/clients/${c.id}/usage" class="mini"><input type="hidden" name="item" value="${a.key}"><input type="hidden" name="amount" value="1"><input type="date" name="happened_on" value="${t}" aria-label="Date"><input name="note" placeholder="Note" aria-label="Note"><button class="btn sm" ${a.left <= 0 ? 'disabled' : ''}>Log</button></form></td>
+        <td><form method="post" action="/admin/clients/${c.id}/usage" class="mini"><input type="hidden" name="item" value="${a.key}"><input type="hidden" name="amount" value="-1"><input type="hidden" name="note" value="Given back by Michelle"><button class="btn sm ghost" ${a.used <= 0 ? 'disabled' : ''}>Give one back</button></form></td></tr>`).join('')}</tbody></table></div>
+        <p class="small">"Give one back" undoes one use, for example when you make an exception.</p>`;
+    }
+
+    body += sec('Requests');
+    body += reqs.length ? reqs.map((r) => {
+      const d = r.details || {};
+      const lines = r.kind === 'mini_shop'
+        ? `<p><strong>Shopping for:</strong> ${esc(d.what)}</p><p class="small">Occasion or gap: ${esc(d.gap || '-')} · Budget: ${esc(d.budget || '-')} · Timing: ${esc(d.timing || '-')} · Avoid: ${esc(d.avoid || '-')}</p><p class="small">Picks due in Hue &amp; Stripe by ${esc(R.pretty(r.due_on))}</p>`
+        : `<p><strong>${esc(R.OCCASION_TYPES[d.type]?.label || '')}</strong> on ${esc(R.pretty(d.date))}</p><p class="small">${esc(d.about || '')} ${d.notes ? `· ${esc(d.notes)}` : ''}</p>`;
+      const buttons = [];
+      if (r.kind === 'mini_shop' && r.status === 'submitted') buttons.push(`<form method="post" action="/admin/requests/${r.id}/picks-ready"><button class="btn sm">Picks are ready</button></form>`);
+      if (r.status !== 'done') buttons.push(`<form method="post" action="/admin/requests/${r.id}/done"><button class="btn sm ghost">${r.kind === 'mini_shop' ? 'Order placed' : 'Mark complete'}</button></form>`);
+      const status = r.status === 'done' ? 'Complete' : r.status === 'picks_ready' ? `Picks ready ${r.reminder_sent_at ? '(reminder sent)' : ''}` : 'New';
+      return `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${status} · sent ${esc(R.prettyShort(r.created_at.toISOString().slice(0, 10)))}</span></div>${lines}<div class="actions inline">${buttons.join('')}</div></div>`;
+    }).join('') : '<p class="small">No requests yet.</p>';
+
+    body += sec('Her details');
+    body += clientForm(c, `/admin/clients/${c.id}`, 'Save changes');
+
+    if (hist.length) {
+      body += sec('History');
+      body += `<div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Change</th><th>Note</th><th></th></tr></thead><tbody>${hist.map((h) => `
+        <tr><td>${esc(R.prettyShort(h.happened_on))}</td><td>${esc(R.ITEM[h.item]?.short || h.item)}</td><td>${h.amount > 0 ? 'Used one' : 'Gave one back'}</td><td class="small">${esc(h.note || '')}</td>
+        <td><form method="post" action="/admin/usage/${h.id}/delete" onsubmit="return confirm('Remove this entry?')"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>`;
+    }
+    res.send(page(req, c.name, body));
+  } catch (err) { next(err); }
+});
+
+const back = (res, id, msg) => res.redirect(`/admin/clients/${id}?msg=${encodeURIComponent(msg)}`);
+
+router.post('/clients/:id', async (req, res, next) => {
+  try {
+    const c = cleanClient(req.body);
+    const other = await db.clientByEmail(c.email);
+    if (other && String(other.id) !== String(req.params.id)) return back(res, req.params.id, 'Another client already uses that email.');
+    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8 WHERE id=$9',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, req.params.id]);
+    back(res, req.params.id, 'Saved.');
+  } catch (err) { next(err); }
+});
+
+router.post('/clients/:id/invite', async (req, res, next) => {
+  try {
+    const c = await db.clientById(req.params.id);
+    if (c) await sendSignInLink(c.email, baseUrl(req), { invite: true });
+    back(res, req.params.id, `Invitation sent to ${c ? c.email : ''}.`);
+  } catch (err) { next(err); }
+});
+
+router.post('/clients/:id/payment', async (req, res, next) => {
+  try {
+    const to = req.body.to === 'paused' ? 'paused' : 'active';
+    await db.q('UPDATE clients SET payment_status=$1 WHERE id=$2', [to, req.params.id]);
+    back(res, req.params.id, to === 'paused' ? 'Paused. Her request forms are locked until you resume her.' : 'Resumed. Her request forms are open again.');
+  } catch (err) { next(err); }
+});
+
+router.post('/clients/:id/evolve', async (req, res, next) => {
+  try {
+    const start = R.isValidDate(req.body.start_date) ? req.body.start_date : R.today();
+    await db.q("UPDATE clients SET level='evolution_grad', start_date=$1, end_date=$2, payment_status='active' WHERE id=$3", [start, R.addMonths(start, 12), req.params.id]);
+    back(res, req.params.id, 'She is now in The Evolution. Her history is still here.');
+  } catch (err) { next(err); }
+});
+
+router.post('/clients/:id/usage', async (req, res, next) => {
+  try {
+    const item = R.ITEM[req.body.item] ? req.body.item : null;
+    const amount = Number(req.body.amount) === -1 ? -1 : 1;
+    if (item) {
+      await db.q('INSERT INTO usage (client_id,item,amount,happened_on,note) VALUES ($1,$2,$3,$4,$5)',
+        [req.params.id, item, amount, R.isValidDate(req.body.happened_on) ? req.body.happened_on : R.today(), String(req.body.note || '').trim() || null]);
+    }
+    back(res, req.params.id, amount === 1 ? 'Logged.' : 'Given back.');
+  } catch (err) { next(err); }
+});
+
+router.post('/usage/:id/delete', async (req, res, next) => {
+  try {
+    const { rows: [u] } = await db.q('DELETE FROM usage WHERE id=$1 RETURNING client_id', [req.params.id]);
+    u ? back(res, u.client_id, 'Entry removed.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+
+// ---------- requests ----------
+router.post('/requests/:id/picks-ready', async (req, res, next) => {
+  try {
+    const { rows: [r] } = await db.q("UPDATE requests SET status='picks_ready', picks_ready_at=now() WHERE id=$1 AND status='submitted' RETURNING *", [req.params.id]);
+    if (!r) return res.redirect('/admin');
+    const c = await db.clientById(r.client_id);
+    await send({
+      to: c.email,
+      subject: 'Your mini shop picks are ready',
+      text: `Hi ${c.name.split(' ')[0]},\n\nYour mini shop picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nPlease mark each one "order this" or "pass" within the next 24 hours, and I will place your order. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
+    });
+    back(res, r.client_id, 'She has been emailed, and she will get a reminder tomorrow unless you mark the order placed first.');
+  } catch (err) { next(err); }
+});
+
+router.post('/requests/:id/done', async (req, res, next) => {
+  try {
+    const { rows: [r] } = await db.q("UPDATE requests SET status='done' WHERE id=$1 RETURNING client_id", [req.params.id]);
+    r ? back(res, r.client_id, 'Marked complete.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+
+// ---------- days off ----------
+router.get('/days-off', async (req, res, next) => {
+  try {
+    const { rows } = await db.q('SELECT * FROM days_off WHERE day >= $1 ORDER BY day', [R.addDays(R.today(), -30)]);
+    const t = R.today();
+    const y = Number(t.slice(0, 4));
+    const fed = [...R.federalHolidays(y), ...R.federalHolidays(y + 1)].filter((h) => h.day >= t).slice(0, 11);
+    res.send(page(req, 'Days off', `<a class="back" href="/admin">Back</a><h1>Days off</h1>
+      <p>Weekends, US federal holidays and the days you add here are skipped when the app counts your 5 business days for mini shop picks.</p>
+      ${sec('Your days off')}
+      <form method="post" action="/admin/days-off" class="grid2"><label>Day<input type="date" name="day" required></label><label>Note<input name="note" placeholder="Vacation"></label><div class="full"><button class="btn">Add day off</button></div></form>
+      ${rows.length ? `<div class="tablewrap"><table><tbody>${rows.map((d) => `<tr><td>${esc(R.pretty(d.day))}</td><td>${esc(d.note || '')}</td><td><form method="post" action="/admin/days-off/${d.day}/delete"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">None added yet.</p>'}
+      ${sec('Federal holidays coming up')}
+      <div class="tablewrap"><table><tbody>${fed.map((h) => `<tr><td>${esc(R.pretty(h.day))}</td><td>${esc(h.name)}</td></tr>`).join('')}</tbody></table></div>`));
+  } catch (err) { next(err); }
+});
+
+router.post('/days-off', async (req, res, next) => {
+  try {
+    if (R.isValidDate(req.body.day)) await db.q('INSERT INTO days_off (day, note) VALUES ($1,$2) ON CONFLICT (day) DO UPDATE SET note=EXCLUDED.note', [req.body.day, String(req.body.note || '').trim() || null]);
+    res.redirect('/admin/days-off');
+  } catch (err) { next(err); }
+});
+
+router.post('/days-off/:day/delete', async (req, res, next) => {
+  try {
+    if (R.isValidDate(req.params.day)) await db.q('DELETE FROM days_off WHERE day=$1', [req.params.day]);
+    res.redirect('/admin/days-off');
+  } catch (err) { next(err); }
+});
+
+module.exports = router;

@@ -1,0 +1,96 @@
+const crypto = require('crypto');
+const { q, clientByEmail } = require('./db');
+const { send } = require('./email');
+
+const COOKIE = 'mgs_session';
+const SESSION_DAYS = 120;
+const LINK_MINUTES = 30;
+
+function secret() {
+  const s = process.env.SESSION_SECRET;
+  if (!s && process.env.NODE_ENV === 'production') throw new Error('SESSION_SECRET is required');
+  return s || 'dev-only-secret';
+}
+const sha = (v) => crypto.createHash('sha256').update(v).digest('hex');
+const sign = (v) => crypto.createHmac('sha256', secret()).update(v).digest('hex');
+
+function adminEmails() {
+  return (process.env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+}
+function isAdminEmail(email) {
+  return adminEmails().includes(String(email || '').toLowerCase());
+}
+
+function readCookies(req) {
+  return Object.fromEntries(
+    (req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))])
+  );
+}
+
+function setSession(res, email) {
+  const exp = Date.now() + SESSION_DAYS * 86400000;
+  const payload = Buffer.from(JSON.stringify({ email, exp })).toString('base64url');
+  const value = `${payload}.${sign(payload)}`;
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+}
+function clearSession(res) {
+  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+// Loads req.email, req.client and req.isAdmin from the session cookie.
+async function loadUser(req, res, next) {
+  try {
+    const raw = readCookies(req)[COOKIE];
+    if (raw && raw.includes('.')) {
+      const [payload, sig] = raw.split('.');
+      const good = Buffer.from(sign(payload));
+      if (sig && Buffer.from(sig).length === good.length && crypto.timingSafeEqual(Buffer.from(sig), good)) {
+        const { email, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+        if (exp > Date.now()) {
+          req.email = email;
+          req.isAdmin = isAdminEmail(email);
+          req.client = await clientByEmail(email);
+        }
+      }
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+const recent = new Map();
+async function sendSignInLink(email, baseUrl, { invite = false } = {}) {
+  email = String(email || '').trim().toLowerCase();
+  if (!email) return;
+  const known = isAdminEmail(email) || (await clientByEmail(email));
+  if (!known) return; // same response either way, so nobody can test which emails are clients
+  const last = recent.get(email) || 0;
+  if (!invite && Date.now() - last < 60000) return;
+  recent.set(email, Date.now());
+  const token = crypto.randomBytes(32).toString('base64url');
+  await q("INSERT INTO login_tokens (token_hash, email, expires_at) VALUES ($1,$2, now() + interval '1 minute' * $3)", [sha(token), email, invite ? 60 * 24 * 7 : LINK_MINUTES]);
+  const link = `${baseUrl}/auth?token=${token}`;
+  if (invite) {
+    await send({
+      to: email,
+      subject: 'Your private client app is ready',
+      text: `Hi there,\n\nYour private Michelle Glass Styling app is ready for you. Tap the link below to sign in. It works for 7 days.\n\n${link}\n\nPlease use this same email for your Hue & Stripe closet and your Kajabi account, so everything stays connected.\n\nOnce you're in, add the app to your phone's home screen so it's always one tap away.\n\nWith love,\nMichelle`,
+    });
+  } else {
+    await send({
+      to: email,
+      subject: 'Your sign-in link',
+      text: `Here is your sign-in link for your Michelle Glass Styling app. It works for the next ${LINK_MINUTES} minutes.\n\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
+    });
+  }
+}
+
+async function useToken(token) {
+  if (!token) return null;
+  const { rows } = await q('UPDATE login_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at > now() RETURNING email', [sha(String(token))]);
+  return rows[0] ? rows[0].email : null;
+}
+
+module.exports = { loadUser, setSession, clearSession, sendSignInLink, useToken, isAdminEmail };

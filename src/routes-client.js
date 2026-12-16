@@ -1,0 +1,313 @@
+const express = require('express');
+const R = require('./rules');
+const db = require('./db');
+const { layout, esc, sec, flash } = require('./views');
+const { sendSignInLink, useToken, setSession, clearSession } = require('./auth');
+const { notifyMichelle } = require('./email');
+
+const router = express.Router();
+const voxer = () => process.env.VOXER_URL || 'https://web.voxer.com';
+const baseUrl = (req) => process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+const first = (name) => String(name || '').trim().split(/\s+/)[0];
+
+function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
+  return `<a class="${cls}" href="${esc(voxer())}" target="_blank" rel="noopener">${esc(label)}</a>`;
+}
+function hueBtn(client, label = 'Open my Hue & Stripe closet') {
+  const url = client.hue_url || process.env.HUE_URL || '';
+  return url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : '';
+}
+
+function blockMessage(reason, client, item) {
+  const label = item ? R.ITEM[item].label.toLowerCase() : '';
+  const pay = process.env.PAYMENT_URL ? ` You can <a href="${esc(process.env.PAYMENT_URL)}" target="_blank" rel="noopener">update your payment method here</a>.` : '';
+  switch (reason) {
+    case 'paused':
+      return `Your account is on a short pause while your payment method gets updated.${pay} As soon as your payment goes through, everything here opens right back up. If you need a hand, send me a message on Voxer.`;
+    case 'ended':
+      return `Your Evolution year ended on ${esc(R.prettyShort(client.end_date))}, so new requests are closed. I would love to hear from you, so send me a message on Voxer.`;
+    case 'not_started':
+      return `Your Evolution year begins on ${esc(R.prettyShort(client.start_date))}, and your request forms open that day.`;
+    case 'none_left':
+      return `You have used all of your ${esc(label)} for this year. Send me a message on Voxer and we will figure out the best next step together.`;
+    default:
+      return 'This form is part of The Evolution. Send me a message on Voxer and I will help you from there.';
+  }
+}
+
+function requireClient(req, res, next) {
+  if (req.client) return next();
+  if (req.isAdmin) return res.redirect('/admin');
+  return res.redirect('/signin');
+}
+
+// ---------- sign in ----------
+router.get('/signin', (req, res) => {
+  res.send(layout({
+    title: 'Sign in',
+    body: `<section class="card lux center">
+      <h1>Welcome</h1>
+      <p>Enter the email you use with me, and I will send you a link to sign in. There is no password to remember.</p>
+      <form method="post" action="/signin" class="stack">
+        <label>Your email<input type="email" name="email" autocomplete="email" required></label>
+        <button class="btn">Send my sign-in link</button>
+      </form>
+      <p class="small">Please use the same email you use for Hue &amp; Stripe and Kajabi.</p>
+    </section>`,
+  }));
+});
+
+router.post('/signin', async (req, res, next) => {
+  try {
+    await sendSignInLink(req.body.email, baseUrl(req));
+    res.send(layout({
+      title: 'Check your email',
+      body: `<section class="card lux center"><h1>Check your email</h1><p>If that email is on my client list, a sign-in link is on its way. It works for the next 30 minutes.</p><p class="small">Nothing there after a few minutes? Check your spam folder, or send me a message on Voxer.</p><a class="btn ghost" href="/signin">Try a different email</a></section>`,
+    }));
+  } catch (err) { next(err); }
+});
+
+// The link in the email opens this page. Signing in takes one more tap, so email
+// scanners that open links automatically don't use up the link.
+router.get('/auth', (req, res) => {
+  res.send(layout({
+    title: 'Sign in',
+    body: `<section class="card lux center"><h1>Almost there</h1><p>Tap below to finish signing in.</p>
+      <form method="post" action="/auth"><input type="hidden" name="token" value="${esc(req.query.token)}"><button class="btn">Finish signing in</button></form></section>`,
+  }));
+});
+
+router.post('/auth', async (req, res, next) => {
+  try {
+    const email = await useToken(req.body.token);
+    if (!email) {
+      return res.send(layout({ title: 'Link expired', body: `<section class="card lux center"><h1>That link has expired</h1><p>Sign-in links only work once and only for a short time. Let me send you a fresh one.</p><a class="btn" href="/signin">Get a new link</a></section>` }));
+    }
+    setSession(res, email);
+    const client = await db.clientByEmail(email);
+    res.redirect(client ? '/' : '/admin');
+  } catch (err) { next(err); }
+});
+
+router.post('/signout', (req, res) => {
+  clearSession(res);
+  res.redirect('/signin');
+});
+
+// ---------- home ----------
+function requestStatus(r) {
+  if (r.kind === 'mini_shop') {
+    if (r.status === 'submitted') return `I am pulling your picks. They will be in your Hue &amp; Stripe closet by ${esc(R.prettyShort(r.due_on))}.`;
+    if (r.status === 'picks_ready') return 'Your picks are ready in Hue &amp; Stripe. Please mark each one "order this" or "pass" within 24 hours.';
+    return 'Ordered. Anything that does not work for you, you mail back yourself.';
+  }
+  if (r.status === 'done') return 'Complete.';
+  return `Received. I will be in touch on Voxer about your ${r.details.type === 'event' ? 'event' : 'trip'} on ${esc(R.prettyShort(r.details.date))}.`;
+}
+
+router.get('/', requireClient, async (req, res, next) => {
+  try {
+    const c = req.client;
+    const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
+    const { rows: reqs } = await db.q('SELECT * FROM requests WHERE client_id=$1 ORDER BY created_at DESC LIMIT 10', [c.id]);
+    let body = `<h1>Hello, ${esc(first(c.name))}</h1>`;
+
+    if (!lvl.evolution) {
+      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>
+        <ul class="ticks">${R.TRANSFORMATION_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></section>
+        <div class="actions">${hueBtn(c)}${voxerBtn()}</div>`;
+      return res.send(layout({ title: 'Home', body, user: req }));
+    }
+
+    const used = await db.usedByItem(c.id);
+    const list = R.allowances(c.level, used);
+    const t = R.today();
+    const ended = c.end_date && t > c.end_date;
+    const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
+
+    if (c.payment_status === 'paused') body += `<div class="flash warn">${blockMessage('paused', c)}</div>`;
+
+    body += `<section class="card lux status">
+      <p class="eyebrow">${esc(lvl.title)}${lvl.sub ? ` · ${esc(lvl.sub)}` : ''}</p>
+      <h2>${ended ? 'Your Evolution year is complete' : 'Your Evolution year'}</h2>
+      <p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>
+      ${ended ? '' : `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>`}
+    </section>`;
+
+    body += sec('What you have left');
+    body += `<section class="allow">${list.map((a) => `
+      <div class="row">
+        <div><strong>${esc(a.label)}</strong>${a.note ? `<span class="small">${esc(a.note)}</span>` : ''}</div>
+        <div class="count">${a.left} of ${a.total} left</div>
+        <div class="meter" aria-hidden="true"><i style="width:${a.total ? Math.round((a.used / a.total) * 100) : 0}%"></i></div>
+      </div>`).join('')}
+      <div class="row inc"><div><strong>Priority scheduling</strong></div><div class="count">Included</div></div>
+      <div class="row inc"><div><strong>Voxer access</strong><span class="small">Weekdays until 4pm, all year</span></div><div class="count">Included</div></div>
+      <p class="small">Everything in your year is yours to use by ${esc(R.prettyShort(c.end_date))}. Anything unused expires on that date.</p>
+    </section>`;
+
+    const mini = list.find((a) => a.key === 'mini_shop');
+    const occ = list.find((a) => a.key === 'occasion');
+    body += sec('Requests');
+    body += `<div class="actions">
+      <a class="btn" href="/mini-shop">Request a mini shop <span class="pill">${mini ? mini.left : 0} left</span></a>
+      <a class="btn" href="/occasion">Request an Occasion Styling <span class="pill">${occ ? occ.left : 0} left</span></a>
+      ${hueBtn(c)}${voxerBtn()}
+    </div>`;
+
+    if (reqs.length) {
+      body += sec('Your recent requests');
+      body += reqs.map((r) => `<div class="card req"><div class="prow"><strong>${r.kind === 'mini_shop' ? 'Mini shop' : 'Occasion Styling'}</strong><span class="small">${esc(R.prettyShort(String(r.created_at.toISOString()).slice(0, 10)))}</span></div><p>${requestStatus(r)}</p></div>`).join('');
+    }
+    res.send(layout({ title: 'Home', body, user: req }));
+  } catch (err) { next(err); }
+});
+
+// ---------- mini shop ----------
+async function lockedPage(req, res, item, reason) {
+  return res.send(layout({ title: R.ITEM[item].short, user: req, body: `<a class="back" href="/">Back</a><section class="card lux center"><h1>${esc(R.ITEM[item].short)} request</h1><p>${blockMessage(reason, req.client, item)}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
+}
+
+router.get('/mini-shop', requireClient, async (req, res, next) => {
+  try {
+    const c = req.client;
+    const used = await db.usedByItem(c.id);
+    const block = R.requestBlock(c, 'mini_shop', used);
+    if (block) return lockedPage(req, res, 'mini_shop', block);
+    const left = R.allowances(c.level, used).find((a) => a.key === 'mini_shop').left;
+    res.send(layout({ title: 'Mini shop', user: req, body: `<a class="back" href="/">Back</a>
+      <h1>Request a mini shop</h1>
+      <div class="flash ok">You have ${left} of 4 mini shops left this year. Sending this request uses one.</div>
+      <p>Tell me what you need, and I will pull up to 10 picks for you in Hue &amp; Stripe within 5 business days.</p>
+      <form method="post" action="/mini-shop" class="stack">
+        <label>What are you shopping for?<textarea name="what" required rows="3"></textarea></label>
+        <label>The occasion or the gap in your closet<textarea name="gap" rows="2"></textarea></label>
+        <label>Your budget<input name="budget"></label>
+        <label>When do you need it?<input name="timing"></label>
+        <label>Anything to avoid?<textarea name="avoid" rows="2"></textarea></label>
+        <button class="btn">Send my request</button>
+      </form>` }));
+  } catch (err) { next(err); }
+});
+
+router.post('/mini-shop', requireClient, async (req, res, next) => {
+  const conn = await db.pool.connect();
+  try {
+    const c = req.client;
+    const details = { what: req.body.what, gap: req.body.gap, budget: req.body.budget, timing: req.body.timing, avoid: req.body.avoid };
+    await conn.query('BEGIN');
+    const { rows: [locked] } = await conn.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [c.id]);
+    const used = await db.usedByItem(c.id, conn);
+    const block = R.requestBlock(locked, 'mini_shop', used);
+    if (block || !String(details.what || '').trim()) {
+      await conn.query('ROLLBACK');
+      return block ? lockedPage(req, res, 'mini_shop', block) : res.redirect('/mini-shop');
+    }
+    const due = R.addBusinessDays(R.today(), R.PICKS_BUSINESS_DAYS, await db.daysOffSet());
+    const { rows: [r] } = await conn.query("INSERT INTO requests (client_id, kind, details, due_on) VALUES ($1,'mini_shop',$2,$3) RETURNING *", [c.id, details, due]);
+    await conn.query("INSERT INTO usage (client_id, item, amount, happened_on, note, request_id) VALUES ($1,'mini_shop',1,$2,'Requested in the app',$3)", [c.id, R.today(), r.id]);
+    await conn.query('COMMIT');
+    await notifyMichelle(`New mini shop request from ${c.name}`,
+      `${c.name} (${c.email}) requested a mini shop.\n\nShopping for: ${details.what}\nOccasion or gap: ${details.gap || '-'}\nBudget: ${details.budget || '-'}\nTiming: ${details.timing || '-'}\nAvoid: ${details.avoid || '-'}\n\nPicks are due in Hue & Stripe by ${R.pretty(due)}.\nOpen her record: ${baseUrl(req)}/admin/clients/${c.id}`);
+    res.send(layout({ title: 'Request sent', user: req, body: `<section class="card lux center">
+      <h1>Your request is in</h1>
+      <p>Thank you. I will have up to 10 picks waiting in your Hue &amp; Stripe closet by <strong>${esc(R.pretty(due))}</strong>.</p>
+      <p>Once they are there, please mark each one "order this" or "pass" within 24 hours, and I will place your order. Anything that does not work for you, you mail back yourself.</p>
+      <p>Want to talk it through? Send me a message on Voxer.</p>
+      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/">Back to home</a></div></section>` }));
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    conn.release();
+  }
+});
+
+// ---------- occasion styling ----------
+router.get('/occasion', requireClient, async (req, res, next) => {
+  try {
+    const c = req.client;
+    const used = await db.usedByItem(c.id);
+    const block = R.requestBlock(c, 'occasion', used);
+    if (block) return lockedPage(req, res, 'occasion', block);
+    const left = R.allowances(c.level, used).find((a) => a.key === 'occasion').left;
+    const t = R.today();
+    const types = Object.entries(R.OCCASION_TYPES);
+    res.send(layout({ title: 'Occasion Styling', user: req, body: `<a class="back" href="/">Back</a>
+      <h1>Request an Occasion Styling</h1>
+      <div class="flash ok">You have ${left} of 2 Occasion Stylings left this year. Sending this request uses one.</div>
+      <form method="post" action="/occasion" class="stack" id="occ">
+        <fieldset><legend>What is it for?</legend>
+          ${types.map(([k, v], i) => `<label class="radio"><input type="radio" name="type" value="${k}" data-days="${v.days}" data-weeks="${v.weeks}" ${i === 0 ? 'checked' : ''}> ${esc(v.label)}</label>`).join('')}
+        </fieldset>
+        <label><span id="dlabel">Date of the event</span><input type="date" name="date" required min="${t}"></label>
+        <div id="lead" class="flash warn" hidden></div>
+        <label>Tell me about it<textarea name="about" rows="3" placeholder="Where you are going, the dress code, who will be there"></textarea></label>
+        <label>Anything else I should know?<textarea name="notes" rows="2"></textarea></label>
+        <p class="small" id="explain">${esc(R.OCCASION_TYPES.event.explain)}</p>
+        <button class="btn" id="occbtn">Send my request</button>
+      </form>
+      <script>
+      (function(){
+        var f=document.getElementById('occ'),lead=document.getElementById('lead'),btn=document.getElementById('occbtn'),dl=document.getElementById('dlabel'),ex=document.getElementById('explain');
+        var explain=${JSON.stringify(Object.fromEntries(types.map(([k, v]) => [k, v.explain])))};
+        var today=${JSON.stringify(t)};
+        function addDays(d,n){var x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);}
+        function pretty(d){return new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});}
+        function check(){
+          var r=f.querySelector('input[name=type]:checked'),d=f.date.value;
+          dl.textContent=r.value==='event'?'Date of the event':'The day you leave';
+          ex.textContent=explain[r.value];
+          if(!d){lead.hidden=true;btn.disabled=false;return;}
+          var earliest=addDays(today,+r.dataset.days);
+          if(d<earliest){lead.hidden=false;lead.textContent='This date is a little too close. This kind of styling needs at least '+r.dataset.weeks+' weeks, so the earliest date that works is '+pretty(earliest)+'. Send me a message on Voxer and we will see what we can do.';btn.disabled=true;}
+          else{lead.hidden=true;btn.disabled=false;}
+        }
+        f.addEventListener('change',check);f.addEventListener('input',check);check();
+      })();
+      </script>` }));
+  } catch (err) { next(err); }
+});
+
+router.post('/occasion', requireClient, async (req, res, next) => {
+  const conn = await db.pool.connect();
+  try {
+    const c = req.client;
+    const { type, date, about, notes } = req.body;
+    const check = R.occasionCheck(type, date);
+    if (!check.ok) {
+      conn.release();
+      const t = R.OCCASION_TYPES[type];
+      const msg = check.reason === 'too_soon'
+        ? `This date is a little too close. ${esc(t.label)} needs at least ${t.weeks} weeks, so the earliest date that works is ${esc(R.prettyShort(check.earliest))}. Send me a message on Voxer and we will see what we can do.`
+        : 'Please choose what it is for and the date.';
+      return res.send(layout({ title: 'Occasion Styling', user: req, body: `<a class="back" href="/occasion">Back</a><section class="card lux center"><h1>Let's talk first</h1><p>${msg}</p>${voxerBtn('Message me on Voxer', 'btn')}</section>` }));
+    }
+    await conn.query('BEGIN');
+    const { rows: [locked] } = await conn.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [c.id]);
+    const used = await db.usedByItem(c.id, conn);
+    const block = R.requestBlock(locked, 'occasion', used);
+    if (block) {
+      await conn.query('ROLLBACK');
+      conn.release();
+      return lockedPage(req, res, 'occasion', block);
+    }
+    const details = { type, date, about, notes };
+    const { rows: [r] } = await conn.query("INSERT INTO requests (client_id, kind, details) VALUES ($1,'occasion',$2) RETURNING *", [c.id, details]);
+    await conn.query("INSERT INTO usage (client_id, item, amount, happened_on, note, request_id) VALUES ($1,'occasion',1,$2,'Requested in the app',$3)", [c.id, R.today(), r.id]);
+    await conn.query('COMMIT');
+    conn.release();
+    await notifyMichelle(`New Occasion Styling request from ${c.name}`,
+      `${c.name} (${c.email}) requested an Occasion Styling.\n\nType: ${R.OCCASION_TYPES[type].label}\nDate: ${R.pretty(date)}\nAbout it: ${about || '-'}\nNotes: ${notes || '-'}\n\nOpen her record: ${baseUrl(req)}/admin/clients/${c.id}`);
+    res.send(layout({ title: 'Request sent', user: req, body: `<section class="card lux center">
+      <h1>Your request is in</h1>
+      <p>Thank you. I have your ${type === 'event' ? 'event' : 'trip'} on <strong>${esc(R.pretty(date))}</strong>, and I will reach out on Voxer to talk through the details.</p>
+      <div class="actions">${voxerBtn('Open Voxer', 'btn')}<a class="btn ghost" href="/">Back to home</a></div></section>` }));
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    try { conn.release(); } catch (_) { /* already released */ }
+    next(err);
+  }
+});
+
+module.exports = router;
