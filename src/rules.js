@@ -191,13 +191,18 @@ function wardrobeOn(client, sessions = [], tz = 'America/New_York') {
 const isTransformation = (client) => Boolean(LEVELS[client.level]) && !LEVELS[client.level].evolution;
 const graduateOn = (client) => (!isTransformation(client) || !client.start_date ? null
   : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
-const isGraduate = (client, onDate) => { const g = graduateOn(client); return Boolean(g) && onDate >= g; };
+// An end date Michelle sets on a Transformation client also marks her finished once it passes.
+const endedByDate = (client, onDate) => Boolean(client.end_date) && onDate > client.end_date;
+const isGraduate = (client, onDate) => { const g = graduateOn(client); return (Boolean(g) && onDate >= g) || (isTransformation(client) && endedByDate(client, onDate)); };
 function voxerUntil(client) {
   const g = graduateOn(client);
   if (!g) return null;
   const max = addDays(g, VOXER_MAX_DAYS);
   const until = client.bible_on ? addDays(client.bible_on, VOXER_AFTER_BIBLE_DAYS) : addDays(g, VOXER_NO_BIBLE_DAYS);
-  return until < max ? until : max;
+  let last = until < max ? until : max;
+  // An end date she set closes Voxer then, if that comes sooner.
+  if (client.end_date && client.end_date < last) last = client.end_date;
+  return last;
 }
 // Michelle can switch Voxer off for any client (show_voxer false), whatever the dates say.
 const voxerOpen = (client, onDate) => { if (client.show_voxer === false) return false; const u = voxerUntil(client); return !u || onDate <= u; };

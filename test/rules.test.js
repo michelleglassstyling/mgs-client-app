@@ -187,3 +187,14 @@ test('about 30 days after her service ends, the after-service offers lead Work W
   assert.strictEqual(R.afterServiceOrder(evo, '2027-01-29'), false);
   assert.strictEqual(R.afterServiceOrder(evo, '2027-01-30'), true);
 });
+
+test('an end date on a Transformation client marks her finished once it passes', () => {
+  const megan = { level: 'transformation', start_date: '2026-10-01', end_date: '2026-10-31' };
+  assert.strictEqual(R.isGraduate(megan, '2026-10-31'), false);
+  assert.strictEqual(R.isGraduate(megan, '2026-11-01'), true);
+  assert.strictEqual(R.nextSteps(megan, '2026-12-16').more, true, 'Work With Me shows');
+  assert.strictEqual(R.voxerOpen(megan, '2026-11-01'), false, 'Voxer closes at her end date');
+  assert.strictEqual(R.afterServiceOrder(megan, '2026-11-29'), false);
+  assert.strictEqual(R.afterServiceOrder(megan, '2026-11-30'), true, 'about 30 days after her end date');
+  assert.strictEqual(R.isGraduate({ level: 'transformation', start_date: '2026-10-01' }, '2026-12-16'), false, 'no end date: waits for her wardrobe day');
+});

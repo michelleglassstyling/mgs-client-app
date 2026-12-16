@@ -10,7 +10,7 @@ const first = (name) => String(name || '').trim().split(/\s+/)[0];
 async function sendAnniversaryEmails(onDate = R.today()) {
   const set = await getSettings();
   if (set.anniversary_emails !== 'on') return 0;
-  const appUrl = process.env.APP_URL || '';
+  const appUrl = require('./url').appUrl();
   const { rows: clients } = await db.q("SELECT * FROM clients WHERE level = 'transformation' AND start_date IS NOT NULL");
   let sent = 0;
   for (const c of clients) {
