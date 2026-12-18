@@ -244,7 +244,15 @@ test('Front Row quarters, calls and package rules', () => {
   assert.strictEqual(R.isGraduate(c, '2027-06-01'), false);
   assert.strictEqual(R.anniversaryDue(c, '2027-12-20'), false);
   assert.deepStrictEqual(R.nextSteps(c, '2027-06-01'), { renew: false, evolution: false, more: false });
-  assert.strictEqual(R.voxerOpen({ level: 'update' }, '2027-01-01'), false);
+  assert.deepStrictEqual(R.nextSteps(c, '2027-10-20'), { renew: true, evolution: false, more: false }, 'last 60 days');
+  assert.deepStrictEqual(R.nextSteps(c, '2027-12-19'), { renew: false, evolution: false, more: true }, 'year over: full price on Work With Me');
+  assert.strictEqual(R.serviceEndedOn(c), '2027-12-18');
+  assert.deepStrictEqual(R.frontRowCallDates('2026-12-18', 4, '2027-02-11>2027-02-18\n2027-03-11>'), ['2027-01-14', '2027-02-18', '2027-04-08', '2027-05-13']);
+  assert.strictEqual(R.nextFrontRowCall('2027-01-15', '2027-01-14>2027-01-21'), '2027-01-21', 'a call moved later in the month still shows');
+  const ref = { level: 'refinement', start_date: '2026-09-01', end_date: '2026-11-01' };
+  assert.strictEqual(R.isGraduate(ref, '2026-11-02'), true);
+  assert.strictEqual(R.nextSteps(ref, '2026-11-02').more, true);
+  assert.strictEqual(R.voxerOpen(ref, '2026-10-01'), false);
 });
 
 test('shop stages from call to try-on', () => {

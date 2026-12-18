@@ -31,6 +31,8 @@ const SETTING_DEFAULTS = {
   front_row_call_url: 'https://us06web.zoom.us/j/83599276581?pwd=7QtRg0FyuAuwo5TOYAGBZx5TdhA4Cu.1',
   front_row_private_hour_url: 'https://calendly.com/michelleglassstyling/the-front-row-your-private-hour',
   front_row_tryon_url: 'https://calendly.com/michelleglassstyling/the-front-row-virtual-try-on',
+  front_row_renew_url: 'https://www.michelleglassstyling.com/offers/fBZw4WX9/checkout',
+  front_row_call_changes: '',
   update_intake_url: '',
   update_tryon_url: '',
   start_front_row: "Welcome to The Front Row! Your whole year with me lives on this page: your private hour each quarter, your shops and try-ons, and the date of our next Front Row call. As we book each session, it shows up under Sessions too.",

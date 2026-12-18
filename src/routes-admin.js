@@ -153,7 +153,7 @@ router.get('/', async (req, res, next) => {
           <td>${c.end_date ? esc(R.prettyShort(c.end_date)) + (ended ? ' <span class="tag">ended</span>' : '') : ''}</td>
           <td>${c.payment_status === 'paused' ? '<span class="tag warn">Paused</span>' : 'Active'}</td>
           <td class="small">${seen[c.id] ? esc(when(seen[c.id])) : '<span class="tag">Never</span>'}</td>
-          <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : R.kindOf(c) === 'front_row' ? (R.currentQuarter(c, t) ? `Quarter ${R.currentQuarter(c, t).n} of 4` : '') : R.kindOf(c) === 'update' ? 'The Update' : 'Transformation package'}</td></tr>`;
+          <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : R.kindOf(c) === 'front_row' ? (R.currentQuarter(c, t) ? `Quarter ${R.currentQuarter(c, t).n} of 4` : '') : R.kindOf(c) === 'refinement' ? 'The Style Refinement' : 'Transformation package'}</td></tr>`;
       }).join('')}</tbody></table></div>`;
     }
     res.send(page(req, 'Admin', body));
@@ -177,7 +177,6 @@ router.post('/clients', async (req, res, next) => {
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
     const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
       [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer]);
-    if (c.level === 'update') await db.q("INSERT INTO shops (client_id, program) VALUES ($1,'update')", [row.id]);
     const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
     const msg = referrer
       ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
@@ -412,7 +411,6 @@ router.post('/clients/:id', async (req, res, next) => {
       && c.start_date && c.end_date === R.addMonths(c.start_date, 12)) c.end_date = null;
     await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10 WHERE id=$11',
       [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, req.params.id]);
-    if (c.level === 'update') await db.q("INSERT INTO shops (client_id, program) SELECT $1,'update' WHERE NOT EXISTS (SELECT 1 FROM shops WHERE client_id=$1 AND program='update')", [req.params.id]);
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });
@@ -628,6 +626,9 @@ router.get('/settings', async (req, res, next) => {
         ${field('front_row_private_hour_url', 'Front Row: book a private hour', 0, 'Your Calendly link for The Front Row: Your Private Hour.')}
         ${field('front_row_tryon_url', 'Front Row: book a virtual try-on', 0, 'Your Calendly link for The Front Row: Virtual Try-On. It shows a week after you click Ordered.')}
         ${field('front_row_call_url', 'Front Row call Zoom link', 0, 'The monthly call shows in her app on the second Thursday of every month, 12 to 2pm ET, with this link.')}
+        <div class="full"><strong>Moved or skipped Front Row calls</strong><p class="small">When a call moves, put its usual second-Thursday date on the left and the new date on the right. To skip a month, fill in the left date only. Her app and Sessions tab change right away. Old rows clear themselves a month after the date.</p>
+          ${callChangeRows(set.front_row_call_changes)}</div>
+        ${field('front_row_renew_url', 'Front Row: alumni renewal link', 0, 'Her last 60 days, she sees a card to renew at the alumni rate. It goes away the day her year ends, and The Front Row then shows on Work With Me at the full price.')}
         ${field('front_row_whatsapp_url', 'Front Row WhatsApp group', 0, 'Front Row members see this button in place of Voxer.')}
         ${field('update_intake_url', 'The Update: book the 30-minute intake call', 0, 'Optional. Leave empty and her app says you will send her a time.')}
         ${field('update_tryon_url', 'The Update: book a virtual try-on', 0, 'Optional. Leave empty and her app asks her to reach out to set it up.')}
@@ -663,6 +664,7 @@ router.get('/settings', async (req, res, next) => {
 router.post('/settings', async (req, res, next) => {
   try {
     const values = {};
+    if ('fr_move_from' in req.body) values.front_row_call_changes = callChangesFrom(req.body);
     for (const k of Object.keys(referrals.SETTING_DEFAULTS)) {
       if (!(k in req.body)) continue;
       let v = String(req.body[k] || '').trim();
@@ -680,6 +682,19 @@ router.post('/settings', async (req, res, next) => {
     res.redirect('/admin/settings?msg=' + encodeURIComponent('Saved.'));
   } catch (err) { next(err); }
 });
+
+// Moved or skipped Front Row calls: one row per change, plus two empty rows to add more.
+function callChangeRows(text) {
+  const cutoff = R.addDays(R.today(), -31);
+  const rows = Object.entries(R.parseCallChanges(text)).filter(([from]) => from >= cutoff).sort();
+  rows.push(['', ''], ['', '']);
+  return rows.map(([from, to]) => `<div class="grid2 callmove"><label>Usual date<input type="date" name="fr_move_from" value="${esc(from)}"></label><label>Moved to (empty means no call)<input type="date" name="fr_move_to" value="${esc(to)}"></label></div>`).join('');
+}
+function callChangesFrom(body) {
+  const from = [].concat(body.fr_move_from || []);
+  const to = [].concat(body.fr_move_to || []);
+  return from.map((f, i) => (R.isValidDate(f) ? `${f}>${R.isValidDate(to[i]) ? to[i] : ''}` : '')).filter(Boolean).join('\n');
+}
 
 // The offers editor sends one value per row for each field, in the same order.
 async function saveOffers(body) {

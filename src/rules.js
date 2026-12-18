@@ -7,7 +7,7 @@ const LEVELS = {
   evolution_sd: { title: 'The Evolution', sub: 'new client', evolution: true, kind: 'evolution', yearLong: true },
   evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true, kind: 'evolution', yearLong: true },
   front_row: { title: 'The Front Row', sub: '', evolution: false, kind: 'front_row', yearLong: true },
-  update: { title: 'The Update', sub: '', evolution: false, kind: 'update' },
+  refinement: { title: 'The Style Refinement', sub: '', evolution: false, kind: 'refinement' },
 };
 const kindOf = (client) => (LEVELS[client && client.level] || {}).kind || null;
 const isYearLong = (level) => Boolean((LEVELS[level] || {}).yearLong);
@@ -210,7 +210,7 @@ const graduateOn = (client) => (!isTransformation(client) || !client.start_date 
   : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
 // An end date Michelle sets on a Transformation client also marks her finished once it passes.
 const endedByDate = (client, onDate) => Boolean(client.end_date) && onDate > client.end_date;
-const isGraduate = (client, onDate) => { const g = graduateOn(client); return (Boolean(g) && onDate >= g) || (isTransformation(client) && endedByDate(client, onDate)); };
+const isGraduate = (client, onDate) => { const g = graduateOn(client); return (Boolean(g) && onDate >= g) || ((isTransformation(client) || kindOf(client) === 'refinement') && endedByDate(client, onDate)); };
 function voxerUntil(client) {
   const g = graduateOn(client);
   if (!g) return null;
@@ -414,8 +414,14 @@ function nextSteps(client, onDate) {
   const lvl = LEVELS[client.level];
   if (!lvl) return { renew: false, evolution: false, more: false };
   const suggest = client.show_evolution !== false;
-  if (lvl.kind === 'front_row') return { renew: false, evolution: false, more: Boolean(client.end_date) && onDate > client.end_date };
-  if (lvl.kind === 'update') return { renew: false, evolution: false, more: true };
+  // The Front Row: the alumni renewal shows for her last 60 days and closes when her year ends,
+  // because after that she rejoins at the full price (on Work With Me).
+  if (lvl.kind === 'front_row') {
+    if (!client.end_date) return { renew: false, evolution: false, more: false };
+    const toEnd = daysBetween(onDate, client.end_date);
+    return { renew: toEnd >= 0 && toEnd <= RENEW_WINDOW_DAYS, evolution: false, more: onDate > client.end_date };
+  }
+  if (lvl.kind === 'refinement') return { renew: false, evolution: false, more: endedByDate(client, onDate) };
   if (lvl.evolution) {
     if (!client.end_date) return { renew: false, evolution: false, more: false };
     const toEnd = daysBetween(onDate, client.end_date);
@@ -431,8 +437,7 @@ function nextSteps(client, onDate) {
 function serviceEndedOn(client) {
   const lvl = LEVELS[client.level];
   if (!lvl) return null;
-  if (lvl.kind === 'update') return null;
-  return lvl.yearLong ? client.end_date || null : voxerUntil(client);
+  return lvl.kind === 'transformation' ? voxerUntil(client) : client.end_date || null;
 }
 // About 30 days after her service ends (and for past clients), these offers go to the top of
 // Work With Me, in this order. Everything else follows in the order set in Settings.
@@ -463,15 +468,30 @@ function secondThursday(y, m) {
   const day = 1 + ((4 - firstDay + 7) % 7) + 7;
   return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
-function nextFrontRowCall(onDate) {
+// Michelle's changes, saved in Settings as lines like "2027-03-11>2027-03-18" (moved) or "2027-07-08>" (no call).
+function parseCallChanges(text) {
+  const out = {};
+  for (const line of String(text || '').split(/\n/)) {
+    const m = line.trim().match(/^(\d{4}-\d\d-\d\d)>(\d{4}-\d\d-\d\d)?$/);
+    if (m) out[m[1]] = m[2] || '';
+  }
+  return out;
+}
+// The next Front Row call dates from onDate, with Michelle's moved and cancelled calls applied.
+function frontRowCallDates(onDate, count = 1, changesText = '') {
+  const changes = parseCallChanges(changesText);
   let [y, m] = onDate.split('-').map(Number);
-  for (let i = 0; i < 2; i++) {
-    const d = secondThursday(y, m);
-    if (d >= onDate) return d;
+  m -= 1; if (m < 1) { m = 12; y -= 1; }
+  const out = [];
+  for (let i = 0; i < count + 14 && out.length < count + 2; i++) {
+    const usual = secondThursday(y, m);
+    const d = usual in changes ? changes[usual] : usual;
+    if (d && d >= onDate) out.push(d);
     m += 1; if (m > 12) { m = 1; y += 1; }
   }
-  return null;
+  return [...new Set(out)].sort().slice(0, count);
 }
+const nextFrontRowCall = (onDate, changesText = '') => frontRowCallDates(onDate, 1, changesText)[0] || null;
 // Calendar titles the shop steps are matched on.
 const SHOP_CALL = { front_row: /private hour|quarterly|look[\s-]*ahead/i, update: /intake|the update/i };
 const TRYON = /try[\s-]*on/i;
@@ -490,7 +510,7 @@ function shopStage(shop, now = new Date()) {
 const tryOnOpens = (shop) => new Date(new Date(shop.ordered_at).getTime() + TRYON_AFTER_DAYS * 24 * 3600 * 1000);
 
 module.exports = {
-  kindOf, isYearLong, FRONT_ROW_INCLUDES, frontRowQuarters, currentQuarter, secondThursday, nextFrontRowCall,
+  kindOf, isYearLong, FRONT_ROW_INCLUDES, frontRowQuarters, currentQuarter, secondThursday, nextFrontRowCall, frontRowCallDates, parseCallChanges,
   SHOP_CALL, isShopCall, isTryOn, TRYON_AFTER_DAYS, shopStage, tryOnOpens, picksWord,
   yearEnded,
   serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,

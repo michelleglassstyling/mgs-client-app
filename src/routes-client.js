@@ -38,7 +38,7 @@ function whatsappBtn(set, cls = 'btn ghost') {
   return set.front_row_whatsapp_url ? `<a class="${cls}" href="${esc(set.front_row_whatsapp_url)}" target="_blank" rel="noopener">Open our WhatsApp group</a>` : '';
 }
 // How she reaches Michelle about a time change, by package.
-const reachLine = (c) => (R.kindOf(c) === 'front_row' ? 'message me on WhatsApp' : R.kindOf(c) === 'update' ? 'reply to any of my emails' : 'send me a Voxer');
+const reachLine = (c) => (R.kindOf(c) === 'front_row' ? 'message me on WhatsApp' : R.voxerOpen(c, R.today()) ? 'send me a Voxer' : 'reply to any of my emails');
 
 // ---------- The Front Row and The Update ----------
 const SHOP_TEXT = {
@@ -116,19 +116,14 @@ async function frontRowHtml(c, set) {
 // The next Front Row call, if it falls inside her year.
 function frontRowCalls(c, set, count) {
   if (R.kindOf(c) !== 'front_row' || !set.front_row_call_url) return [];
-  const out = [];
-  let d = R.today();
-  while (out.length < count) {
-    const day = R.nextFrontRowCall(d);
-    if (!day || (c.end_date && day > c.end_date)) break;
-    if (!c.start_date || day >= c.start_date) {
+  const from = c.start_date && c.start_date > R.today() ? c.start_date : R.today();
+  return R.frontRowCallDates(from, count, set.front_row_call_changes)
+    .filter((day) => !c.end_date || day <= c.end_date)
+    .map((day) => {
       const [y, m, dd] = day.split('-').map(Number);
       const start = calendar.zonedToDate(y, m, dd, 12, 0, 'America/New_York');
-      out.push({ start, end: new Date(start.getTime() + 2 * 3600 * 1000), title: 'The Front Row call', link: set.front_row_call_url, frCall: true, day });
-    }
-    d = R.addDays(day, 1);
-  }
-  return out;
+      return { start, end: new Date(start.getTime() + 2 * 3600 * 1000), title: 'The Front Row call', link: set.front_row_call_url, frCall: true, day };
+    });
 }
 function frontRowCallCard(x) {
   return `<section class="card lux nudge frcall"><p class="eyebrow">The Front Row call</p><h2>${esc(sessionWhen(x.start).replace(/ at .*/, ''))}</h2>
@@ -300,8 +295,8 @@ router.get('/', requireClient, async (req, res, next) => {
     const kind = R.kindOf(c) || 'transformation';
     if (kind === 'front_row') {
       body += await frontRowHtml(c, set);
-    } else if (kind === 'update') {
-      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>The Update</h2><p>Your seasonal refresh with me: a 30-minute intake call, then I shop for you, you choose from your picks, and we finish with a virtual try-on once everything arrives.</p></section>
+    } else if (kind === 'refinement') {
+      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>The Style Refinement</h2>${c.start_date ? `<p class="dates">Started ${esc(R.prettyShort(c.start_date))}</p>` : ''}</section>
         <div class="actions">${hueBtn(c)}</div>`;
     } else if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
@@ -470,7 +465,15 @@ async function nextStepsHtml(c) {
   if (!steps.renew && !steps.evolution && !steps.more) return { top: '', bottom: '' };
   const set = await referrals.getSettings();
   let top = '';
-  if (steps.renew) {
+  if (steps.renew && R.kindOf(c) === 'front_row') {
+    const btn = set.front_row_renew_url
+      ? `<a class="btn" href="${esc(set.front_row_renew_url)}" target="_blank" rel="noopener">Renew my seat</a>`
+      : whatsappBtn(set, 'btn');
+    const left = R.daysBetween(R.today(), c.end_date);
+    top = `<section class="card lux nudge renew"><p class="eyebrow">Your Front Row year</p><h2>Keep your seat for another year</h2>
+      <p>Your Front Row year ends on ${esc(R.pretty(c.end_date))}${left <= 14 ? `, ${left === 0 ? 'today' : left === 1 ? 'tomorrow' : `${left} days from now`}` : ''}. Renew before then and you keep your seat at the alumni rate. Your new year begins the day this one ends, so your calls, your closet and your place in the room carry straight through.</p>
+      <div class="actions">${btn}</div></section>`;
+  } else if (steps.renew) {
     const ended = R.today() > c.end_date;
     const btn = set.renew_url
       ? `<a class="btn" href="${esc(set.renew_url)}" target="_blank" rel="noopener">Renew The Evolution</a>`
