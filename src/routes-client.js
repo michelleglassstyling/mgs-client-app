@@ -433,7 +433,82 @@ router.get('/documents/:id/open', requireClient, async (req, res, next) => {
     const { rows: [d] } = await db.q('SELECT id, title, url FROM documents WHERE id=$1 AND client_id=$2', [req.params.id, req.member.id]);
     if (!d) return res.redirect('/documents');
     if (!req.previewing) activity.record(req.member.id, 'document', d.title);
-    res.redirect(d.url || `/documents/${d.id}/file`);
+    res.redirect(d.url || `/documents/${d.id}/view`);
+  } catch (err) { next(err); }
+});
+
+// Uploaded files open on a page of The Lounge with a Back button at the top. On an iPhone, the
+// home-screen app has no browser buttons, so a PDF opened on its own left her with no way back.
+router.get('/documents/:id/view', requireClient, async (req, res, next) => {
+  try {
+    const { rows: [d] } = await db.q('SELECT id, title, filename, mime FROM documents WHERE id=$1 AND client_id=$2 AND data IS NOT NULL', [req.params.id, req.member.id]);
+    if (!d) return res.redirect('/documents');
+    const file = `/documents/${d.id}/file`;
+    const name = String(d.filename || d.title || 'document');
+    const isPdf = /pdf/i.test(d.mime || '') || /\.pdf$/i.test(name);
+    const isImage = /^image\//i.test(d.mime || '');
+    const bar = `<div class="docbar"><a class="btn ghost sm" href="/documents">Back to My Documents</a>
+      <button class="btn sm" type="button" id="savecopy" data-src="${file}" data-name="${esc(name)}">Save a copy</button></div>`;
+    let inner;
+    if (isPdf) {
+      inner = `<div id="pdf" data-src="${file}"><p class="small center" id="pdfmsg">Opening your document...</p></div>
+        <script type="module">
+          import * as pdfjs from '/pdfjs/pdf.min.mjs';
+          pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
+          const box = document.getElementById('pdf');
+          const msg = document.getElementById('pdfmsg');
+          try {
+            const doc = await pdfjs.getDocument({ url: box.dataset.src }).promise;
+            msg.remove();
+            // Pages draw as she scrolls to them, and pages far away are cleared, so a long
+            // Style Bible never uses up an iPhone's memory.
+            const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+            const first = await doc.getPage(1);
+            const base = first.getViewport({ scale: 1 });
+            const slots = [];
+            for (let n = 1; n <= doc.numPages; n++) {
+              const slot = document.createElement('div');
+              slot.className = 'pdfpage';
+              slot.style.aspectRatio = base.width + ' / ' + base.height;
+              slot.dataset.n = n;
+              box.appendChild(slot);
+              slots.push(slot);
+            }
+            const draw = async (slot) => {
+              if (slot.dataset.drawn) return;
+              slot.dataset.drawn = '1';
+              const page = await doc.getPage(Number(slot.dataset.n));
+              const one = page.getViewport({ scale: 1 });
+              const vp = page.getViewport({ scale: (slot.clientWidth / one.width) * ratio });
+              slot.style.aspectRatio = one.width + ' / ' + one.height;
+              const canvas = document.createElement('canvas');
+              canvas.width = vp.width; canvas.height = vp.height;
+              slot.appendChild(canvas);
+              await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp, canvas }).promise;
+            };
+            const clear = (slot) => { if (!slot.dataset.drawn) return; slot.innerHTML = ''; delete slot.dataset.drawn; };
+            const io = new IntersectionObserver((entries) => {
+              entries.forEach((e) => { if (e.isIntersecting) draw(e.target); });
+            }, { rootMargin: '1200px 0px' });
+            const far = new IntersectionObserver((entries) => {
+              entries.forEach((e) => { if (!e.isIntersecting) clear(e.target); });
+            }, { rootMargin: '6000px 0px' });
+            slots.forEach((sl) => { io.observe(sl); far.observe(sl); });
+          } catch (e) {
+            msg.textContent = 'This document did not open here. Tap Save a copy to open it on your phone.';
+          }
+        </script>`;
+    } else if (isImage) {
+      inner = `<img class="docimage" src="${file}" alt="${esc(d.title)}">`;
+    } else {
+      inner = '<p class="center">This kind of file opens in another app on your phone. Tap Save a copy to open it.</p>';
+    }
+    const script = `<script>(function(){var b=document.getElementById('savecopy');if(!b)return;b.addEventListener('click',async function(){
+      try{var r=await fetch(b.dataset.src);var blob=await r.blob();var f=new File([blob],b.dataset.name,{type:blob.type});
+        if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return;}
+        var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=b.dataset.name;document.body.appendChild(a);a.click();a.remove();
+      }catch(e){}});})();</script>`;
+    res.send(layout({ title: d.title, user: req, body: `${bar}<h1 class="doctitle">${esc(d.title)}</h1>${inner}${script}` }));
   } catch (err) { next(err); }
 });
 
@@ -443,7 +518,7 @@ router.get('/documents', requireClient, async (req, res, next) => {
     if (!rows.length) return res.redirect('/');
     const body = sec('Your documents') + rows.map((d) => `<div class="card doc"><h3>${esc(d.title)}</h3>
       <p class="small">Added ${esc(R.pretty(d.created_at.toISOString().slice(0, 10)))}</p>
-      <p><a class="btn sm" href="${esc(docHref(d))}" target="_blank" rel="noopener">Open</a></p></div>`).join('');
+      <p><a class="btn sm" href="${esc(docHref(d))}"${d.url ? ' target="_blank" rel="noopener"' : ''}>Open</a></p></div>`).join('');
     await clientPage(req, res, '/documents', 'My Documents', body);
   } catch (err) { next(err); }
 });
