@@ -14,6 +14,12 @@ const referrals = require('./referrals');
 
 const router = express.Router();
 const { baseUrl } = require('./url');
+const activity = require('./activity');
+// A date for the activity lists, in Michelle's time zone: "Dec 18" (with the year if it is not this year).
+const when = (d) => {
+  const day = new Date(d).toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'America/New_York' });
+  return R.prettyShort(day);
+};
 
 router.use((req, res, next) => {
   if (req.isAdmin) return next();
@@ -121,6 +127,7 @@ router.get('/', async (req, res, next) => {
     for (const u of used) (usedMap[u.client_id] ||= {})[u.item] = u.used;
     for (const cl of clients) for (const [k, n] of Object.entries(usage.fromCalendar(cl))) (usedMap[cl.id] ||= {})[k] = ((usedMap[cl.id] || {})[k] || 0) + n;
     const t = R.today();
+    const seen = await activity.lastSeenMap();
 
     let body = `<div class="prow"><h1>Your clients</h1><div class="actions inline"><a class="btn" href="/admin/clients/new">Add a client</a><a class="btn ghost" href="/admin/days-off">Days off</a><a class="btn ghost" href="/admin/settings">Settings</a></div></div>`;
     body += flash(req.query.msg);
@@ -130,13 +137,14 @@ router.get('/', async (req, res, next) => {
     body += sec('All clients');
     if (!clients.length) body += '<p>No clients yet. Add your first one to get started.</p>';
     else {
-      body += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Level</th><th>End date</th><th>Payment</th><th>Left this year</th></tr></thead><tbody>${clients.map((c) => {
+      body += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Level</th><th>End date</th><th>Payment</th><th>Last in The Lounge</th><th>Left this year</th></tr></thead><tbody>${clients.map((c) => {
         const list = R.allowances(c.level, usedMap[c.id] || {});
         const ended = c.end_date && t > c.end_date;
         return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a></td>
           <td>${esc(levelName(c.level))}</td>
           <td>${c.end_date ? esc(R.prettyShort(c.end_date)) + (ended ? ' <span class="tag">ended</span>' : '') : ''}</td>
           <td>${c.payment_status === 'paused' ? '<span class="tag warn">Paused</span>' : 'Active'}</td>
+          <td class="small">${seen[c.id] ? esc(when(seen[c.id])) : '<span class="tag">Never</span>'}</td>
           <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : 'Transformation package'}</td></tr>`;
       }).join('')}</tbody></table></div>`;
     }
@@ -239,6 +247,20 @@ router.get('/clients/:id', async (req, res, next) => {
     }).join('') : '<p class="small">No requests yet.</p>';
 
     const { rows: docs } = await db.q('SELECT id, title, url, filename, created_at FROM documents WHERE client_id=$1 ORDER BY created_at DESC', [c.id]);
+    // ---------- her activity (she never sees this) ----------
+    const act = await activity.summary(c);
+    const what = (e) => (e.kind === 'document' ? `Opened ${esc(e.detail || 'a document')}`
+      : e.kind === 'offer' ? `Tapped ${esc(e.detail || 'an offer')}`
+      : e.kind === 'referral_visit' ? 'A friend opened her referral link' : esc(e.kind));
+    body += sec('Her activity');
+    body += act.first_in
+      ? `<p>First signed in ${esc(when(act.first_in))}. Last in The Lounge ${esc(when(act.last_in))}. Opened it on ${act.days30} ${act.days30 === 1 ? 'day' : 'days'} in the last 30.</p>`
+      : '<p>She has not signed in yet. If you sent her invitation more than a few days ago, a quick personal note or a fresh invitation usually does it.</p>';
+    body += act.events.length
+      ? `<div class="tablewrap"><table><tbody>${act.events.map((e) => `<tr><td class="small" style="width:12em">${esc(when(e.created_at))}</td><td>${what(e)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="small">Documents she opens, offers she taps and friends who open her referral link will show here.</p>';
+    body += '<p class="small">Only you see this. Nothing is recorded while you use See her app.</p>';
+
     body += `<div id="documents"></div>${sec('Her documents')}${req.query.docmsg ? flash(req.query.docmsg, req.query.docok ? 'ok' : 'warn') : ''}`;
     body += docs.length ? `<div class="tablewrap"><table><tbody>${docs.map((d) => `<tr><td><a href="${d.url ? esc(d.url) : `/admin/documents/${d.id}/file`}" target="_blank" rel="noopener">${esc(d.title)}</a><br><span class="small">${d.url ? 'Link' : esc(d.filename || 'File')} · added ${esc(R.prettyShort(d.created_at.toISOString().slice(0, 10)))}</span></td>
       <td><form method="post" action="/admin/documents/${d.id}/delete" onsubmit="return confirm('Remove this document from her app?')"><button class="linkbtn">Remove</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="small">Nothing yet. When you add her Style Bible or anything else here, a Documents tab appears in her app.</p>';

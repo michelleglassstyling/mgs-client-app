@@ -129,6 +129,19 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_client ON documents (client_id, created_at DESC);
 
+-- What a client does in The Lounge, for Michelle's eyes only: one 'visit' a day, documents opened,
+-- offers tapped, friends who opened her referral link. Michelle's own previews are never recorded.
+CREATE TABLE IF NOT EXISTS activity (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  detail TEXT,
+  day DATE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS activity_one_visit_a_day ON activity (client_id, day) WHERE kind = 'visit';
+CREATE INDEX IF NOT EXISTS activity_client ON activity (client_id, created_at DESC);
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

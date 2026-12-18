@@ -12,6 +12,7 @@ const { notifyMichelle } = require('./email');
 const router = express.Router();
 const voxer = () => process.env.VOXER_URL || 'https://web.voxer.com';
 const { baseUrl } = require('./url');
+const activity = require('./activity');
 const first = (name) => String(name || '').trim().split(/\s+/)[0];
 
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
@@ -56,6 +57,7 @@ async function requireClient(req, res, next) {
   }
   if (req.member) {
     try { req.member = await usage.withMilestones(req.member); } catch (err) { return next(err); }
+    if (!req.previewing && req.method === 'GET') activity.record(req.member.id, 'visit');
     return next();
   }
   if (req.isAdmin) return res.redirect('/admin');
@@ -324,6 +326,8 @@ router.get('/r/:code', async (req, res, next) => {
   try {
     const referrer = await referrals.referrerByCode(req.params.code);
     if (!referrer) return res.redirect('/signin');
+    // A friend opened her link (not the client herself, and not Michelle).
+    if (!req.member && !req.isAdmin && !rateLimited(req.ip)) activity.record(referrer.id, 'referral_visit');
     await friendPage(req, res, referrer);
   } catch (err) { next(err); }
 });
@@ -377,7 +381,7 @@ async function nextStepsHtml(c) {
     const rows = R.orderOffers(all, R.afterServiceOrder(c, R.today()));
     if (rows.length) {
       bottom = sec('More ways to work with me') + rows.map((o) => `<div class="card offer"><h3>${esc(o.name)}</h3>${o.description ? `<p>${esc(o.description)}</p>` : ''}
-        <p><a class="btn ghost sm" href="${esc(o.url)}" target="_blank" rel="noopener">Learn more about ${esc(o.name)}</a></p></div>`).join('');
+        <p><a class="btn ghost sm" href="/offer/${o.id}" target="_blank" rel="noopener">Learn more about ${esc(o.name)}</a></p></div>`).join('');
     }
   }
   return { top, bottom };
@@ -422,7 +426,16 @@ async function newDocsHtml(c) {
     <div class="actions"><a class="btn" href="/documents">Open My Documents</a></div></section>`;
 }
 
-const docHref = (d) => d.url || `/documents/${d.id}/file`;
+// Every document opens through /documents/:id/open, so Michelle can see when she opened it.
+const docHref = (d) => `/documents/${d.id}/open`;
+router.get('/documents/:id/open', requireClient, async (req, res, next) => {
+  try {
+    const { rows: [d] } = await db.q('SELECT id, title, url FROM documents WHERE id=$1 AND client_id=$2', [req.params.id, req.member.id]);
+    if (!d) return res.redirect('/documents');
+    if (!req.previewing) activity.record(req.member.id, 'document', d.title);
+    res.redirect(d.url || `/documents/${d.id}/file`);
+  } catch (err) { next(err); }
+});
 
 router.get('/documents', requireClient, async (req, res, next) => {
   try {
@@ -448,12 +461,22 @@ router.get('/documents/:id/file', requireClient, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Offer buttons open through /offer/:id, so Michelle can see which offers she looked at.
+router.get('/offer/:id', requireClient, async (req, res, next) => {
+  try {
+    const { rows: [o] } = await db.q("SELECT name, url FROM offers WHERE id=$1 AND COALESCE(url,'') <> ''", [Number(req.params.id) || 0]);
+    if (!o) return res.redirect('/work-with-me');
+    if (!req.previewing) activity.record(req.member.id, 'offer', o.name);
+    res.redirect(o.url);
+  } catch (err) { next(err); }
+});
+
 // ---------- one year after The Transformation ----------
 async function anniversaryHtml(c) {
   if (!R.anniversaryDue(c, R.today())) return '';
-  const { rows } = await db.q("SELECT name, url FROM offers WHERE active AND COALESCE(url,'') <> '' AND name IN ('The Update', 'The Style Strategy Hour') ORDER BY position");
+  const { rows } = await db.q("SELECT id, name, url FROM offers WHERE active AND COALESCE(url,'') <> '' AND name IN ('The Update', 'The Style Strategy Hour') ORDER BY position");
   const btns = rows.length
-    ? rows.map((o, i) => `<a class="btn${i ? ' ghost' : ''}" href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.name)}</a>`).join('')
+    ? rows.map((o, i) => `<a class="btn${i ? ' ghost' : ''}" href="/offer/${o.id}" target="_blank" rel="noopener">${esc(o.name)}</a>`).join('')
     : '<a class="btn" href="/work-with-me">Ways to work with me</a>';
   return `<section class="card lux anniversary"><p class="eyebrow">One year ago</p><h2>Happy Transformation anniversary</h2>
     <p>A year ago this month, we started your Transformation. I would love to hear how your wardrobe is working for you now. If you're ready for a refresh, The Update and The Style Strategy Hour are both open to you.</p>
