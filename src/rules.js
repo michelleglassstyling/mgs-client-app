@@ -53,6 +53,29 @@ const FRONT_ROW_INCLUDES = [
   'Priority booking for seasonal shops',
 ];
 
+// ---------- The Style Refinement ----------
+const REFINEMENT_INCLUDES = [
+  'Your style development: color analysis, body shape and your Style Code',
+  'A closet session',
+  '10 looks styled in your digital closet',
+];
+// Checked off from Michelle's calendar. The looks are done once she marks them, which also
+// sets the end date that finishes the package.
+const REFINEMENT_JOURNEY = [
+  { key: 'develop', label: 'Your style development: color, body shape and Style Code', test: (t) => /consult|colou?r|style\s*code|body/i.test(t) },
+  { key: 'closet', label: 'Closet session', test: (t) => /closet/i.test(t) },
+];
+function refinementJourney(past, upcoming, looksDone) {
+  const fits = (step, x) => !x.noAppt && step.test(String(x.title || ''));
+  const steps = REFINEMENT_JOURNEY.map((step) => {
+    if (looksDone || (past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
+    const next = (upcoming || []).find((x) => fits(step, x));
+    return next ? { key: step.key, label: step.label, state: 'booked', when: next.start } : { key: step.key, label: step.label, state: 'ahead' };
+  });
+  steps.push({ key: 'looks', label: '10 looks in your digital closet', state: looksDone ? 'done' : 'ahead' });
+  return steps;
+}
+
 // ---------- date helpers ----------
 function parse(d) {
   const [y, m, day] = String(d).slice(0, 10).split('-').map(Number);
@@ -403,6 +426,7 @@ function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
 
 // ---------- next steps after a package ----------
 const RENEW_WINDOW_DAYS = 60;
+const FRONT_ROW_RENEW_DAYS = 30;
 
 // What a client sees about her next step: { renew, evolution, more } flags.
 // renew: Evolution client in the last 60 days of her year or up to 60 days after it ends.
@@ -414,12 +438,12 @@ function nextSteps(client, onDate) {
   const lvl = LEVELS[client.level];
   if (!lvl) return { renew: false, evolution: false, more: false };
   const suggest = client.show_evolution !== false;
-  // The Front Row: the alumni renewal shows for her last 60 days and closes when her year ends,
+  // The Front Row: the alumni renewal shows for her last 30 days and closes when her year ends,
   // because after that she rejoins at the full price (on Work With Me).
   if (lvl.kind === 'front_row') {
     if (!client.end_date) return { renew: false, evolution: false, more: false };
     const toEnd = daysBetween(onDate, client.end_date);
-    return { renew: toEnd >= 0 && toEnd <= RENEW_WINDOW_DAYS, evolution: false, more: onDate > client.end_date };
+    return { renew: toEnd >= 0 && toEnd <= FRONT_ROW_RENEW_DAYS, evolution: false, more: onDate > client.end_date };
   }
   if (lvl.kind === 'refinement') return { renew: false, evolution: false, more: endedByDate(client, onDate) };
   if (lvl.evolution) {
@@ -516,7 +540,7 @@ module.exports = {
   serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
-  nextSteps, RENEW_WINDOW_DAYS,
+  nextSteps, RENEW_WINDOW_DAYS, FRONT_ROW_RENEW_DAYS, REFINEMENT_INCLUDES, REFINEMENT_JOURNEY, refinementJourney,
   afterSessionOffer,
   openSeason, seasonalNudge, priorityTiers,
   wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_BIBLE_DAYS, VOXER_NO_BIBLE_DAYS, WARDROBE_FALLBACK_DAYS,

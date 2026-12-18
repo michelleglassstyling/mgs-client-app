@@ -57,7 +57,7 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
     <label>Package<select name="level" required>${levelOptions(c.level)}</select><span class="small">Picked the wrong one? Change it here and click Save changes. Everything else stays.</span></label>
     <label>Payment status<select name="payment_status"><option value="active" ${c.payment_status !== 'paused' ? 'selected' : ''}>Active</option><option value="paused" ${c.payment_status === 'paused' ? 'selected' : ''}>Paused</option></select></label>
     <label>Start date (first payment)<input type="date" name="start_date" value="${esc(c.start_date)}"></label>
-    <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">The Evolution and The Front Row: leave blank and the app sets it 12 months after the start date. The Transformation: optional. Once this date passes, she counts as finished (Work With Me, The Update and her next steps open).</span></label>
+    <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">The Evolution and The Front Row: leave blank and the app sets it 12 months after the start date. The Transformation and The Style Refinement: optional (Looks are done on your to-do list fills it in for The Style Refinement). Once this date passes, she counts as finished (Work With Me, The Update and her next steps open).</span></label>
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
     <label class="full check"><input type="checkbox" name="show_evolution" ${c.show_evolution === false ? '' : 'checked'}> Suggest The Evolution to her<span class="small">Untick this and she never sees The Evolution in her app, as a first year or a renewal. Nothing tells her it is off.</span></label>
     <label class="full check"><input type="checkbox" name="show_voxer" ${c.show_voxer === false ? '' : 'checked'}> Voxer follows her plan<span class="small">Leave this ticked and Voxer opens and closes on its own: through two weeks after her Style Bible for The Transformation, all year for The Evolution. Untick it only if you need to turn Voxer off early, for example after a glitch. Ticking it again never keeps Voxer open past her planned date.</span></label>
@@ -104,6 +104,14 @@ async function todoHtml(clients, open, owed, t) {
     const lvl = R.LEVELS[m.level] || {};
     if (lvl.kind === 'transformation' && m.wardrobe_on && m.wardrobe_on <= t && !m.bible_on && R.daysBetween(m.wardrobe_on, t) <= 60) {
       items.push({ sort: m.wardrobe_on, id: m.id, who: m.name, what: 'Upload her Style Bible', when: `Wardrobe appointment was ${R.prettyShort(m.wardrobe_on)}`, acts: '<span class="small">Checks itself off when you upload it</span>' });
+    }
+    if (lvl.kind === 'refinement' && !(m.end_date && m.end_date <= t) && calendar.calendarStatus().connected) {
+      const closet = calendar.pastSessionsFor(m.email).find((x) => !x.noAppt && /closet/i.test(String(x.title || '')) && (!m.start_date || x.start.toLocaleDateString('en-CA', { timeZone: tzName() }) >= m.start_date));
+      if (closet) {
+        const day = closet.start.toLocaleDateString('en-CA', { timeZone: tzName() });
+        items.push({ sort: day, id: m.id, who: m.name, what: 'The Style Refinement: style her 10 looks', when: `Closet session was ${R.prettyShort(day)}`,
+          acts: `<form method="post" action="/admin/clients/${m.id}/refinement-done"><input type="hidden" name="from" value="list"><button class="tick" title="Check this off"><span class="box" aria-hidden="true"></span>Looks are done</button></form>` });
+      }
     }
     if (lvl.evolution) {
       const n = await seasonal.nudgeFor(m, set, t);
@@ -350,7 +358,7 @@ async function shopsAdminHtml(c, t) {
     }).join('')}</tbody></table></div>`;
     const lastYear = list.filter((x) => x.program === 'front_row' && x.past_year && x.stage !== 'done');
     if (lastYear.length) html += `<p class="small">Still finishing from last year:</p><div class="tablewrap"><table><tbody>${lastYear.map((s) => `<tr><td><strong>Quarter ${s.quarter}</strong></td><td>${esc(STAGE_NOTE[s.stage])}<br><span class="small">${esc(shopDate(s))}</span></td><td>${shopActions(s)}</td></tr>`).join('')}</tbody></table></div>`;
-    if (c.end_date && t >= R.addDays(c.end_date, -60)) {
+    if (c.end_date && t >= R.addDays(c.end_date, -R.FRONT_ROW_RENEW_DAYS)) {
       html += `<form method="post" action="/admin/clients/${c.id}/front-row/renew" class="actions inline" onsubmit="return confirm('Start her next Front Row year on ${esc(R.prettyShort(c.end_date))}?')"><button class="btn sm ghost">She renewed: start her next year</button></form>
       <p class="small">Her new year starts ${esc(R.prettyShort(c.end_date))}, the day this one ends, and runs 12 months. Her quarters start fresh, and the renewal card leaves her app.</p>`;
     }
@@ -377,6 +385,14 @@ router.post('/clients/:id/front-row/:q/call', async (req, res, next) => {
     const q = Number(req.params.q);
     if ([1, 2, 3, 4].includes(q)) await shops.markCall(req.params.id, 'front_row', q);
     back(res, req.params.id, 'Marked. Her shop for this quarter is on your to-do list.');
+  } catch (err) { next(err); }
+});
+// The Style Refinement's last step: her 10 looks are in her closet, so her package is finished today.
+router.post('/clients/:id/refinement-done', async (req, res, next) => {
+  try {
+    await db.q("UPDATE clients SET end_date=$2 WHERE id=$1 AND level='refinement'", [req.params.id, R.today()]);
+    if (req.body && req.body.from === 'list') return res.redirect('/admin');
+    back(res, req.params.id, 'Done. Her Style Refinement is complete, and her graduate offers open tomorrow.');
   } catch (err) { next(err); }
 });
 router.post('/clients/:id/update-start', async (req, res, next) => {
@@ -640,7 +656,7 @@ router.get('/settings', async (req, res, next) => {
         ${field('front_row_call_url', 'Front Row call Zoom link', 0, 'The monthly call shows in her app on the second Thursday of every month, 12 to 2pm ET, with this link.')}
         <div class="full"><strong>Moved or skipped Front Row calls</strong><p class="small">When a call moves, put its usual second-Thursday date on the left and the new date on the right. To skip a month, fill in the left date only. Her app and Sessions tab change right away. Old rows clear themselves a month after the date.</p>
           ${callChangeRows(set.front_row_call_changes)}</div>
-        ${field('front_row_renew_url', 'Front Row: alumni renewal link', 0, 'Her last 60 days, she sees a card to renew at the alumni rate. It goes away the day her year ends, and The Front Row then shows on Work With Me at the full price.')}
+        ${field('front_row_renew_url', 'Front Row: alumni renewal link', 0, 'Her last 30 days, she sees a card to renew at the alumni rate. It goes away the day her year ends, and The Front Row then shows on Work With Me at the full price.')}
         ${field('front_row_whatsapp_url', 'Front Row WhatsApp group', 0, 'Front Row members see this button in place of Voxer.')}
         ${field('update_intake_url', 'The Update: book the 30-minute intake call', 0, 'Optional. Leave empty and her app says you will send her a time.')}
         ${field('update_tryon_url', 'The Update: book a virtual try-on', 0, 'Optional. Leave empty and her app asks her to reach out to set it up.')}
@@ -649,6 +665,7 @@ router.get('/settings', async (req, res, next) => {
         ${field('start_transformation', 'Start here: The Transformation', 4)}
         ${field('start_evolution', 'Start here: The Evolution', 4)}
         ${field('start_front_row', 'Start here: The Front Row', 4)}
+        ${field('start_refinement', 'Start here: The Style Refinement', 4)}
         <label class="full">Email her on her one-year anniversary<select name="anniversary_emails"><option value="off" ${set.anniversary_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.anniversary_emails === 'on' ? 'selected' : ''}>On: one email, a year after her Transformation starts</option></select></label>
         <h2 class="full">Links in her app</h2>
         ${field('library_url', 'Her program library', 0, 'Where she signs in to the Kajabi programs she owns. Her Home tab ends with "Own any of my courses or products? Log in here."')}

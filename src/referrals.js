@@ -37,6 +37,7 @@ const SETTING_DEFAULTS = {
   update_tryon_url: '',
   start_front_row: "Welcome to The Front Row! Your whole year with me lives on this page: your private hour each quarter, your shops and try-ons, and the date of our next Front Row call. As we book each session, it shows up under Sessions too.",
   library_url: 'https://www.michelleglassstyling.com/login',
+  start_refinement: "Welcome! I'm so glad we're doing this together. We start with your style development: your colors, your body shape and your Style Code. Then we meet in your closet, and I style 10 looks for you in your digital closet. As we book each session, it shows up under Sessions with the date, time and place, and your progress fills in on this page.",
   start_transformation: "Welcome! I'm so glad we're doing this together. Before our closet session, please send the photos I asked for in your welcome email, because they help me prepare your body shape and style code work. As we book each session, it appears under Sessions with the date, time and place. Your progress fills in on this page as we go, and your Style Bible arrives at the end.",
   start_evolution: "Welcome to your Evolution year! Everything included in your year is under My Year, where you can also request a mini shop or an Occasion Styling whenever you need one. Your sessions appear under Sessions as we book them, and I'll let you know here when each seasonal shop window opens.",
   anniversary_emails: 'off',

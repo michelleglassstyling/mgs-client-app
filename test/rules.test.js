@@ -244,7 +244,8 @@ test('Front Row quarters, calls and package rules', () => {
   assert.strictEqual(R.isGraduate(c, '2027-06-01'), false);
   assert.strictEqual(R.anniversaryDue(c, '2027-12-20'), false);
   assert.deepStrictEqual(R.nextSteps(c, '2027-06-01'), { renew: false, evolution: false, more: false });
-  assert.deepStrictEqual(R.nextSteps(c, '2027-10-20'), { renew: true, evolution: false, more: false }, 'last 60 days');
+  assert.deepStrictEqual(R.nextSteps(c, '2027-10-20'), { renew: false, evolution: false, more: false }, '59 days out: too early');
+  assert.deepStrictEqual(R.nextSteps(c, '2027-11-20'), { renew: true, evolution: false, more: false }, 'last 30 days');
   assert.deepStrictEqual(R.nextSteps(c, '2027-12-19'), { renew: false, evolution: false, more: true }, 'year over: full price on Work With Me');
   assert.strictEqual(R.serviceEndedOn(c), '2027-12-18');
   assert.deepStrictEqual(R.frontRowCallDates('2026-12-18', 4, '2027-02-11>2027-02-18\n2027-03-11>'), ['2027-01-14', '2027-02-18', '2027-04-08', '2027-05-13']);
@@ -270,4 +271,14 @@ test('shop stages from call to try-on', () => {
   assert.strictEqual(R.picksWord('Front Row'), 'Front Row');
   assert.strictEqual(R.picksWord('The Update'), 'Update');
   assert.strictEqual(R.picksWord('Seasonal shop'), 'seasonal shop');
+});
+
+test('The Style Refinement steps', () => {
+  const at = (d, title) => ({ title, start: new Date(d), end: new Date(d) });
+  const ids = (steps) => steps.map((x) => `${x.key}:${x.state}`).join(' ');
+  assert.strictEqual(ids(R.refinementJourney([], [], false)), 'develop:ahead closet:ahead looks:ahead');
+  assert.strictEqual(ids(R.refinementJourney([at('2027-01-05', 'Color analysis with Ann')], [at('2027-02-01', 'Closet session: Ann')], false)), 'develop:done closet:booked looks:ahead');
+  assert.strictEqual(ids(R.refinementJourney([at('2027-01-05', 'Style code session'), at('2027-02-01', 'Closet session')], [], false)), 'develop:done closet:done looks:ahead');
+  assert.strictEqual(ids(R.refinementJourney([], [], true)), 'develop:done closet:done looks:done');
+  assert.deepStrictEqual(R.nextSteps({ level: 'refinement', start_date: '2027-01-01', end_date: '2027-03-01' }, '2027-03-02'), { renew: false, evolution: false, more: true });
 });

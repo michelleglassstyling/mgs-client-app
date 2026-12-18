@@ -298,7 +298,8 @@ router.get('/', requireClient, async (req, res, next) => {
     if (kind === 'front_row') {
       body += await frontRowHtml(c, set);
     } else if (kind === 'refinement') {
-      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>The Style Refinement</h2>${c.start_date ? `<p class="dates">Started ${esc(R.prettyShort(c.start_date))}</p>` : ''}</section>
+      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>The Style Refinement</h2>${c.start_date ? `<p class="dates">Started ${esc(R.prettyShort(c.start_date))}</p>` : ''}${refinementHtml(c)}
+        <details class="includes"><summary>Included in your Style Refinement</summary><ul>${R.REFINEMENT_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></details></section>
         <div class="actions">${hueBtn(c)}</div>`;
     } else if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
@@ -321,7 +322,7 @@ router.get('/', requireClient, async (req, res, next) => {
     body += await shopsHtml(c, set);
     const t = R.today();
     if (R.startHereDue(c, t)) {
-      const text = { evolution: set.start_evolution, front_row: set.start_front_row, transformation: set.start_transformation }[kind] || '';
+      const text = { evolution: set.start_evolution, front_row: set.start_front_row, refinement: set.start_refinement, transformation: set.start_transformation }[kind] || '';
       if (text) body += `<section class="card lux welcome"><p class="eyebrow">Start here</p><h2>Welcome, ${esc(first(c.name))}</h2><p>${esc(text)}</p></section>`;
     }
     body += await newDocsHtml(c);
@@ -503,6 +504,16 @@ async function nextStepsHtml(c) {
   }
   return { top, bottom };
 }
+
+// ---------- The Style Refinement journey ----------
+function refinementHtml(c) {
+  const past = calendar.calendarStatus().connected ? calendar.pastSessionsFor(c.email) : [];
+  const upcoming = calendar.calendarStatus().connected ? calendar.sessionsFor(c.email) : [];
+  const steps = R.refinementJourney(past, upcoming, Boolean(c.end_date) && c.end_date <= R.today());
+  return journeyList(steps);
+}
+const journeyList = (steps) => `<ol class="journey">${steps.map((x) => `<li class="${x.state}"><span class="mark" aria-hidden="true">${x.state === 'done' ? '&#10003;' : ''}</span>
+    <span>${esc(x.label)}${x.state === 'booked' ? `<span class="when">${esc(sessionWhen(x.when).replace(/ at .*/, ''))}</span>` : ''}${x.state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`).join('')}</ol>`;
 
 // ---------- Transformation journey ----------
 async function journeyHtml(c) {
