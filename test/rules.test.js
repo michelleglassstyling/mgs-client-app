@@ -53,7 +53,7 @@ test('occasion lead times', () => {
 test('seasonal shop windows and who gets nudged', () => {
   const R = require('../src/rules');
   const win = { spring_start: '03-01', spring_end: '04-30', fall_start: '09-01', fall_end: '10-31' };
-  assert.deepStrictEqual(R.openSeason('2027-03-15', win), { season: 'spring', start: '2027-03-01', end: '2027-04-30' });
+  assert.deepStrictEqual(R.openSeason('2027-03-15', win), { season: 'spring', start: '2027-03-01', end: '2027-04-30', everyone: '2027-03-01', priority: false });
   assert.strictEqual(R.openSeason('2027-06-01', win), null);
   assert.strictEqual(R.openSeason('2027-10-31', win).season, 'fall');
 
@@ -206,4 +206,26 @@ test('an Evolution year that ended: no My Year, Voxer closed', () => {
   assert.strictEqual(R.voxerOpen(jennie, '2025-11-30'), true);
   assert.strictEqual(R.voxerOpen(jennie, '2025-12-01'), false);
   assert.strictEqual(R.yearEnded({ level: 'transformation', start_date: '2024-01-01', end_date: '2024-03-01' }, '2026-12-16'), false, 'Transformation has no My Year');
+});
+
+test('priority booking opens early for Evolution and Front Row', () => {
+  const win = { spring_start: '03-01', spring_end: '04-30', fall_start: '09-01', fall_end: '10-31',
+    priority_on: 'on', spring_evolution_start: '02-15', spring_front_row_start: '02-22', fall_evolution_start: '', fall_front_row_start: '' };
+  assert.strictEqual(R.openSeason('2027-02-20', win), null, 'everyone else waits');
+  const early = R.openSeason('2027-02-20', win, ['evolution']);
+  assert.strictEqual(early.priority, true);
+  assert.strictEqual(early.everyone, '2027-03-01');
+  assert.strictEqual(R.openSeason('2027-02-20', win, ['front_row']), null, 'Front Row starts 02-22');
+  assert.strictEqual(R.openSeason('2027-02-23', win, ['front_row']).priority, true);
+  assert.strictEqual(R.openSeason('2027-03-05', win, ['front_row']).priority, false, 'open to all now');
+  assert.strictEqual(R.openSeason('2027-08-25', win, ['evolution']), null, 'no fall priority date set');
+  assert.strictEqual(R.openSeason('2027-02-20', { ...win, priority_on: 'off' }, ['evolution']), null, 'switched off');
+  const evo = { level: 'evolution_sd', start_date: '2026-06-01', end_date: '2027-06-01', payment_status: 'active' };
+  assert.deepStrictEqual(R.priorityTiers(evo, '2027-02-20'), ['evolution']);
+  assert.deepStrictEqual(R.priorityTiers({ level: 'transformation', front_row: true }, '2027-02-20'), ['front_row']);
+  assert.deepStrictEqual(R.priorityTiers({ level: 'transformation' }, '2027-02-20'), []);
+  const n = R.seasonalNudge(evo, 0, 2, '2027-02-20', win);
+  assert.strictEqual(n.kind, 'evolution'); assert.strictEqual(n.priority, true);
+  const fr = R.seasonalNudge({ level: 'transformation', start_date: '2027-01-10', front_row: true }, 0, 0, '2027-02-23', win);
+  assert.strictEqual(fr.kind, 'graduate'); assert.strictEqual(fr.priority, true);
 });

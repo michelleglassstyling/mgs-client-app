@@ -44,6 +44,7 @@ function cleanClient(body) {
     notes: String(body.notes || '').trim() || null,
     show_evolution: body.show_evolution === 'on',
     show_voxer: body.show_voxer === 'on',
+    front_row: body.front_row === 'on',
   };
   if (R.LEVELS[c.level].evolution && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
   return c;
@@ -60,7 +61,8 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
     <label class="full check"><input type="checkbox" name="show_evolution" ${c.show_evolution === false ? '' : 'checked'}> Suggest The Evolution to her<span class="small">Untick this and she never sees The Evolution in her app, as a first year or a renewal. Nothing tells her it is off.</span></label>
     <label class="full check"><input type="checkbox" name="show_voxer" ${c.show_voxer === false ? '' : 'checked'}> Voxer follows her plan<span class="small">Leave this ticked and Voxer opens and closes on its own: through two weeks after her Style Bible for The Transformation, all year for The Evolution. Untick it only if you need to turn Voxer off early, for example after a glitch. Ticking it again never keeps Voxer open past her planned date.</span></label>
-    <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
+    <label class="full check"><input type="checkbox" name="front_row" ${c.front_row ? 'checked' : ''}> Front Row member<span class="small">Tick this and she gets priority booking for seasonal shops on your Front Row dates in Settings, with her own early invitation.</span></label>
+        <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
     ${referrerOptions ? `<label class="full">Referred by<select name="referred_by"><option value="">Nobody, or I am not sure</option>${referrerOptions}</select><span class="small">If a friend's referral link sent her, the app finds it by her email. Choose a name here when she used a different email.</span></label>` : ''}
     <div class="full"><button class="btn">${esc(button)}</button></div>
   </form>`;
@@ -140,7 +142,7 @@ router.get('/', async (req, res, next) => {
       body += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Level</th><th>End date</th><th>Payment</th><th>Last in The Lounge</th><th>Left this year</th></tr></thead><tbody>${clients.map((c) => {
         const list = R.allowances(c.level, usedMap[c.id] || {});
         const ended = c.end_date && t > c.end_date;
-        return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a></td>
+        return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a>${c.front_row ? ' <span class="tag">Front Row</span>' : ''}</td>
           <td>${esc(levelName(c.level))}</td>
           <td>${c.end_date ? esc(R.prettyShort(c.end_date)) + (ended ? ' <span class="tag">ended</span>' : '') : ''}</td>
           <td>${c.payment_status === 'paused' ? '<span class="tag warn">Paused</span>' : 'Active'}</td>
@@ -167,8 +169,8 @@ router.post('/clients', async (req, res, next) => {
     if (!c.name || !c.email) return res.redirect('/admin/clients/new');
     const existing = await db.clientByEmail(c.email);
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
-    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer]);
+    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer,front_row) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, c.front_row]);
     const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
     const msg = referrer
       ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
@@ -319,8 +321,8 @@ router.post('/clients/:id', async (req, res, next) => {
     const before = await db.clientById(req.params.id);
     if (before && R.LEVELS[before.level] && R.LEVELS[before.level].evolution && !R.LEVELS[c.level].evolution
       && c.start_date && c.end_date === R.addMonths(c.start_date, 12)) c.end_date = null;
-    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10 WHERE id=$11',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, req.params.id]);
+    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10,front_row=$11 WHERE id=$12',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, c.front_row, req.params.id]);
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });
@@ -522,7 +524,14 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall opens<input name="fall_start" value="${esc(set.fall_start)}" pattern="\\d\\d-\\d\\d" placeholder="09-01"></label>
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
-        <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h3 class="full">Priority booking</h3>
+        <p class="full small">Evolution clients and Front Row members can book each season before it opens for everyone. On their date, they see an early invitation in their app and get an email. Everyone else sees the season on the opens date above. Leave a date empty and that group waits for the opens date. Tick Front Row member on a client's page to include her.</p>
+        <label class="full">Priority booking<select name="priority_on"><option value="off" ${set.priority_on !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.priority_on === 'on' ? 'selected' : ''}>On: early invitations on the dates below</option></select></label>
+        <label>Spring: Evolution clients from<input name="spring_evolution_start" value="${esc(set.spring_evolution_start)}" pattern="\\d\\d-\\d\\d" placeholder="02-15"></label>
+        <label>Spring: Front Row members from<input name="spring_front_row_start" value="${esc(set.spring_front_row_start)}" pattern="\\d\\d-\\d\\d" placeholder="02-22"></label>
+        <label>Fall: Evolution clients from<input name="fall_evolution_start" value="${esc(set.fall_evolution_start)}" pattern="\\d\\d-\\d\\d" placeholder="08-15"></label>
+        <label>Fall: Front Row members from<input name="fall_front_row_start" value="${esc(set.fall_front_row_start)}" pattern="\\d\\d-\\d\\d" placeholder="08-22"></label>
+                <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
         <h2 class="full">Welcome and anniversary</h2>
         <p class="full small">For her first three weeks, her Home tab opens with a Start here card. One year after The Transformation starts, she sees an anniversary note with The Update and The Style Strategy Hour.</p>
         ${field('start_transformation', 'Start here: The Transformation', 4)}
@@ -558,7 +567,9 @@ router.post('/settings', async (req, res, next) => {
       if (!(k in req.body)) continue;
       let v = String(req.body[k] || '').trim();
       if (k.endsWith('_url') && v && !/^https:\/\//i.test(v)) v = '';
-      if (/_(start|end)$/.test(k) && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) continue;
+      const isPriorityDate = /_(evolution|front_row)_start$/.test(k);
+      if (/_(start|end)$/.test(k) && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v) && !(isPriorityDate && v === '')) continue;
+      if (k === 'priority_on') v = v === 'on' ? 'on' : 'off';
       if (k === 'season_emails' || k === 'after_offer_on' || k === 'anniversary_emails') v = v === 'on' ? 'on' : 'off';
       if (k === 'after_offer_days') v = String(Math.min(60, Math.max(1, parseInt(v, 10) || 7)));
       if (k === 'after_offer_code') v = v.replace(/\s+/g, '').slice(0, 40);

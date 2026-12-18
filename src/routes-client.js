@@ -28,7 +28,7 @@ async function libraryLine() {
   const set = await referrals.getSettings();
   return set.library_url ? `<p class="library center">Own any of my courses or products? <a href="${esc(set.library_url)}" target="_blank" rel="noopener">Log in here</a>.</p>` : '';
 }
-function hueBtn(client, label = 'Open my Hue & Stripe closet') {
+function hueBtn(client, label = 'Take me to my Closet App') {
   const url = client.hue_url || process.env.HUE_URL || '';
   return url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : '';
 }
@@ -641,6 +641,15 @@ async function seasonalHtml(c) {
   const n = await seasonal.nudgeFor(c, set);
   if (!n) return '';
   const Season = n.season === 'spring' ? 'Spring' : 'Fall';
+  if (n.priority) {
+    const why = n.kind === 'evolution' ? 'your Evolution year' : 'your Front Row membership';
+    const btn = n.kind === 'evolution'
+      ? voxerBtn('Plan my ' + n.season + ' shop', 'btn')
+      : `<a class="btn" href="${esc(set.seasonal_shop_url)}" target="_blank" rel="noopener">Book my ${n.season} shop</a>`;
+    return `<section class="card lux nudge priority"><p class="eyebrow">Priority booking</p><h2>Your early invitation for ${Season}</h2>
+      <p>Before I open ${n.season} seasonal shops to everyone on ${esc(R.prettyShort(n.everyone))}, you get first choice of dates. Priority booking is part of ${why}, and I'm holding these spots for you now.</p>
+      <div class="actions">${btn}</div></section>`;
+  }
   if (n.kind === 'evolution') {
     return `<section class="card lux nudge"><p class="eyebrow">${Season} Seasonal Shop</p><h2>It's time for your ${n.season} shop</h2>
       <p>${Season} is the window for your seasonal shop, and it runs until ${esc(R.prettyShort(n.end))}. Send me a Voxer with what is coming up for you this season, and we will set a date.</p>

@@ -295,27 +295,47 @@ function prettyLength(min) {
 }
 
 // ---------- seasonal shop windows ----------
-// Windows are month-day pairs ("03-01" to "04-30"). Returns the open season, or null.
-function openSeason(onDate, win) {
+// Windows are month-day pairs ("03-01" to "04-30"). With priority booking on, Evolution clients and
+// Front Row members can see a season open earlier, on their own dates (spring_evolution_start,
+// spring_front_row_start and the same for fall). tiers: which early dates apply to this client.
+const MD = /^\d\d-\d\d$/;
+function priorityFrom(season, win, tiers) {
+  if (win.priority_on !== 'on' || !tiers || !tiers.length) return null;
+  const from = win[`${season}_start`];
+  const dates = tiers.map((t) => win[`${season}_${t}_start`]).filter((d) => MD.test(d || '') && d < from).sort();
+  return dates[0] || null;
+}
+// Returns { season, start, end, everyone, priority } or null. start is the day this client's window
+// opened (her priority day, or the day it opens for everyone); everyone is the day it opens for all.
+function openSeason(onDate, win, tiers = []) {
   const md = onDate.slice(5);
   for (const season of ['spring', 'fall']) {
     const from = win[`${season}_start`];
     const to = win[`${season}_end`];
-    if (!/^\d\d-\d\d$/.test(from || '') || !/^\d\d-\d\d$/.test(to || '')) continue;
-    if (md >= from && md <= to) {
+    if (!MD.test(from || '') || !MD.test(to || '')) continue;
+    const early = priorityFrom(season, win, tiers);
+    const begin = early || from;
+    if (md >= begin && md <= to) {
       const y = onDate.slice(0, 4);
-      return { season, start: `${y}-${from}`, end: `${y}-${to}` };
+      return { season, start: `${y}-${begin}`, end: `${y}-${to}`, everyone: `${y}-${from}`, priority: md < from };
     }
   }
   return null;
 }
-
-// Transformation clients count as graduates about six weeks after they start.
+// The early-access groups a client belongs to.
+function priorityTiers(client, onDate) {
+  const lvl = LEVELS[client.level];
+  const tiers = [];
+  if (lvl && lvl.evolution && !(client.end_date && onDate > client.end_date)) tiers.push('evolution');
+  if (client.front_row) tiers.push('front_row');
+  return tiers;
+}
 
 // Which seasonal shop nudge a client should see on a date, if any:
 // 'evolution' (use one of hers), 'graduate' (book the standalone shop) or null.
+// priority: true while she is seeing it before it opens for everyone.
 function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
-  const open = openSeason(onDate, win);
+  const open = openSeason(onDate, win, priorityTiers(client, onDate));
   if (!open) return null;
   const lvl = LEVELS[client.level];
   if (!lvl) return null;
@@ -325,7 +345,7 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
     if (usedThisSeason > 0 || seasonalLeft <= 0) return null;
     return { kind: 'evolution', ...open };
   }
-  const graduated = ended || isGraduate(client, onDate);
+  const graduated = ended || isGraduate(client, onDate) || Boolean(client.front_row);
   return graduated ? { kind: 'graduate', ...open } : null;
 }
 
@@ -409,7 +429,7 @@ module.exports = {
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
   nextSteps, RENEW_WINDOW_DAYS,
   afterSessionOffer,
-  openSeason, seasonalNudge,
+  openSeason, seasonalNudge, priorityTiers,
   wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_BIBLE_DAYS, VOXER_NO_BIBLE_DAYS, WARDROBE_FALLBACK_DAYS,
   picksDeadline, PICKS_HOURS, REVIEW_PICKS_KINDS, requestLabel,
   SESSION_TYPES, sessionMinutes, prettyLength,
