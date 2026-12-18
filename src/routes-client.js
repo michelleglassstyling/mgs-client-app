@@ -87,9 +87,9 @@ async function shopsHtml(c, set) {
   const q = R.kindOf(c) === 'front_row' && !R.yearEnded(c, t) ? R.currentQuarter(c, t) : null;
   for (const s of list) {
     if (s.stage === 'done' || s.stage === 'picks') continue;
-    html += shopCard(c, s, set, s.quarter ? R.frontRowQuarters(c)[s.quarter - 1] : null);
+    html += shopCard(c, s, set, s.quarter && !s.past_year ? R.frontRowQuarters(c)[s.quarter - 1] : null);
   }
-  if (q && !list.some((s) => s.program === 'front_row' && s.quarter === q.n)) html += shopCard(c, { program: 'front_row', quarter: q.n, stage: 'call' }, set, q);
+  if (q && !list.some((s) => s.program === 'front_row' && !s.past_year && s.quarter === q.n)) html += shopCard(c, { program: 'front_row', quarter: q.n, stage: 'call' }, set, q);
   return html;
 }
 // Her Front Row year: the dates, her four quarters, what is included, and her buttons.
@@ -99,7 +99,7 @@ async function frontRowHtml(c, set) {
   const ended = c.end_date && t > c.end_date;
   const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
   const quarters = R.frontRowQuarters(c).map((q) => {
-    const s = list.find((x) => x.program === 'front_row' && x.quarter === q.n);
+    const s = list.find((x) => x.program === 'front_row' && !x.past_year && x.quarter === q.n);
     const state = (s && s.stage === 'done') || (ended) ? 'done' : t >= q.from && t <= q.to ? 'booked' : 'ahead';
     const note = state === 'booked' ? 'This quarter' : `${R.prettyShort(q.from)} to ${R.prettyShort(q.to)}`;
     return `<li class="${state}"><span class="mark" aria-hidden="true">${state === 'done' ? '&#10003;' : ''}</span><span>Quarter ${q.n}: private hour, shop and try-on<span class="when">${esc(note)}</span>${state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`;
@@ -116,7 +116,9 @@ async function frontRowHtml(c, set) {
 // The next Front Row call, if it falls inside her year.
 function frontRowCalls(c, set, count) {
   if (R.kindOf(c) !== 'front_row' || !set.front_row_call_url) return [];
-  const from = c.start_date && c.start_date > R.today() ? c.start_date : R.today();
+  // A renewed member keeps her calls through the gap before her new year begins.
+  const begin = c.front_row_since || c.start_date;
+  const from = begin && begin > R.today() ? begin : R.today();
   return R.frontRowCallDates(from, count, set.front_row_call_changes)
     .filter((day) => !c.end_date || day <= c.end_date)
     .map((day) => {

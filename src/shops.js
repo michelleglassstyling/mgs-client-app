@@ -30,7 +30,7 @@ async function sync(client) {
   const rows = await rowsFor(client.id);
   if (R.kindOf(client) === 'front_row') {
     for (const q of R.frontRowQuarters(client)) {
-      if (rows.some((s) => s.program === 'front_row' && s.quarter === q.n)) continue;
+      if (rows.some((s) => s.program === 'front_row' && !s.past_year && s.quarter === q.n)) continue;
       const call = past.find((x) => !x.noAppt && R.isShopCall('front_row', x.title) && localDay(x.start) >= q.from && localDay(x.start) <= q.to);
       if (call) {
         await db.q("INSERT INTO shops (client_id, program, quarter, call_done_on) VALUES ($1,'front_row',$2,$3) ON CONFLICT DO NOTHING", [client.id, q.n, localDay(call.start)]);
@@ -107,4 +107,16 @@ async function sendTryOnEmails(set) {
   return sent;
 }
 
-module.exports = { sync, listFor, booked, markCall, picksReady, ordered, sendTryOnEmails, PICKS_LABEL };
+// She renewed The Front Row: her new year starts the day the old one ends. Last year's shops
+// stay in her history (a shop still in progress finishes as normal) and her four quarters start fresh.
+async function renewFrontRow(clientId) {
+  const { rows: [c] } = await db.q('SELECT * FROM clients WHERE id=$1', [clientId]);
+  if (!c || R.kindOf(c) !== 'front_row' || !c.end_date) return null;
+  const start = c.end_date;
+  const end = R.addMonths(start, 12);
+  await db.q("UPDATE clients SET start_date=$2, end_date=$3, payment_status='active', front_row_since=COALESCE(front_row_since, start_date) WHERE id=$1", [clientId, start, end]);
+  await db.q("UPDATE shops SET past_year=true WHERE client_id=$1 AND program='front_row'", [clientId]);
+  return { start, end };
+}
+
+module.exports = { sync, listFor, booked, markCall, picksReady, ordered, sendTryOnEmails, renewFrontRow, PICKS_LABEL };

@@ -341,13 +341,19 @@ async function shopsAdminHtml(c, t) {
     if (!c.start_date) return html + '<p class="small">Add her start date below, and her four quarters fill in.</p>';
     html += `<p class="small">Each quarter: her private hour, then you shop about 5 pieces and style 5 looks, then her try-on. Her private hour and try-on check themselves off once they happen on your Google Calendar with her as a guest. You only click Picks are ready and Ordered, the same as every shop.</p>`;
     html += `<div class="tablewrap"><table><thead><tr><th>Quarter</th><th>Where she is</th><th></th></tr></thead><tbody>${R.frontRowQuarters(c).map((q) => {
-      const s = list.find((x) => x.program === 'front_row' && x.quarter === q.n);
+      const s = list.find((x) => x.program === 'front_row' && !x.past_year && x.quarter === q.n);
       const started = t >= q.from;
       const where = s ? `${esc(STAGE_NOTE[s.stage])}<br><span class="small">${esc(shopDate(s))}</span>`
         : started ? 'Waiting for her private hour' : `<span class="small">Opens ${esc(R.prettyShort(q.from))}</span>`;
       const act = s ? shopActions(s) : started ? `<form method="post" action="/admin/clients/${c.id}/front-row/${q.n}/call"><button class="btn sm ghost">Private hour done</button></form>` : '';
       return `<tr><td><strong>Quarter ${q.n}</strong><br><span class="small">${esc(R.prettyShort(q.from))} to ${esc(R.prettyShort(q.to))}</span></td><td>${where}</td><td>${act}</td></tr>`;
     }).join('')}</tbody></table></div>`;
+    const lastYear = list.filter((x) => x.program === 'front_row' && x.past_year && x.stage !== 'done');
+    if (lastYear.length) html += `<p class="small">Still finishing from last year:</p><div class="tablewrap"><table><tbody>${lastYear.map((s) => `<tr><td><strong>Quarter ${s.quarter}</strong></td><td>${esc(STAGE_NOTE[s.stage])}<br><span class="small">${esc(shopDate(s))}</span></td><td>${shopActions(s)}</td></tr>`).join('')}</tbody></table></div>`;
+    if (c.end_date && t >= R.addDays(c.end_date, -60)) {
+      html += `<form method="post" action="/admin/clients/${c.id}/front-row/renew" class="actions inline" onsubmit="return confirm('Start her next Front Row year on ${esc(R.prettyShort(c.end_date))}?')"><button class="btn sm ghost">She renewed: start her next year</button></form>
+      <p class="small">Her new year starts ${esc(R.prettyShort(c.end_date))}, the day this one ends, and runs 12 months. Her quarters start fresh, and the renewal card leaves her app.</p>`;
+    }
     return html;
   }
   const updates = list.filter((s) => s.program === 'update');
@@ -360,6 +366,12 @@ async function shopsAdminHtml(c, t) {
   return html;
 }
 
+router.post('/clients/:id/front-row/renew', async (req, res, next) => {
+  try {
+    const r = await shops.renewFrontRow(req.params.id);
+    back(res, req.params.id, r ? `Renewed. Her new Front Row year runs ${R.prettyShort(r.start)} to ${R.prettyShort(r.end)}.` : 'Only a Front Row member with an end date can be renewed.');
+  } catch (err) { next(err); }
+});
 router.post('/clients/:id/front-row/:q/call', async (req, res, next) => {
   try {
     const q = Number(req.params.q);

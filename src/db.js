@@ -157,7 +157,11 @@ CREATE TABLE IF NOT EXISTS shops (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS shops_client ON shops (client_id);
-CREATE UNIQUE INDEX IF NOT EXISTS shops_one_per_quarter ON shops (client_id, quarter) WHERE program = 'front_row';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS front_row_since DATE;
+ALTER TABLE shops ADD COLUMN IF NOT EXISTS past_year BOOLEAN NOT NULL DEFAULT false;
+DROP INDEX IF EXISTS shops_one_per_quarter;
+-- One shop per quarter in her current Front Row year. A renewal moves last year's shops to past_year.
+CREATE UNIQUE INDEX IF NOT EXISTS shops_one_per_quarter_v2 ON shops (client_id, quarter) WHERE program = 'front_row' AND NOT past_year;
 
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
