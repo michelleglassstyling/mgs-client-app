@@ -684,7 +684,7 @@ router.get('/settings', async (req, res, next) => {
         <p class="full small">The app shows these on its own. Evolution clients see a renewal note from 60 days before their year ends until 60 days after. Transformation graduates see The Evolution six weeks after they start. Once a package is finished, both see your other offers below.</p>
         ${field('renew_url', 'Link to renew The Evolution', 0, 'Optional. Leave empty and the renewal note asks her to Voxer you, or to book a call once her year has ended.')}
         <h2 class="full">More ways to work with me</h2>
-        <p class="full small">Clients who have finished a package see these, in this order. An offer shows only when it has a link and Show is set to Yes. Fill in the empty row at the bottom to add a new one.</p>
+        <p class="full small">Clients who have finished a package see these, in this order: 1 first, then 2, and so on. When you save, The Lounge numbers them 1, 2, 3 in the order they show, so no two share a number. If two have the same number when you save, the one higher on this list stays first. An offer shows only when it has a link and Show is set to Yes. Fill in the empty row at the bottom to add a new one.</p>
         <div class="full offers-edit">${offers.map((o) => offerRow(o)).join('')}${offerRow({ id: '', name: '', description: '', url: '', active: true, position: offers.length + 1 })}</div>
         <h2 class="full">After-session offer</h2>
         <p class="full small">Set this once. After a matching session on your Google Calendar, the client sees this offer in her app until her own deadline, counted from her session date. You never send it by hand.</p>
@@ -757,6 +757,9 @@ async function saveOffers(body) {
       await db.q('INSERT INTO offers (name, description, url, active, position) VALUES ($1,$2,$3,$4,$5)', [name, description, url || null, active, position]);
     }
   }
+  // Number them 1, 2, 3 in the order clients see them, so no two share a number.
+  await db.q(`UPDATE offers o SET position = r.n FROM (SELECT id, row_number() OVER (ORDER BY position, id) AS n FROM offers) r
+    WHERE o.id = r.id AND o.position <> r.n`);
 }
 
 // ---------- days off ----------
