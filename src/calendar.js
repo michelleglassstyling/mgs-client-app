@@ -190,4 +190,4 @@ function pastSessionsFor(email, now = new Date()) {
 }
 function calendarStatus() { return { connected: Boolean(calendarUrl()), fetchedAt: state.fetchedAt, error: state.error }; }
 
-module.exports = { parseIcsDays, parseIcsSessions, sessionsFor, pastSessionsFor, startCalendar, refresh, calendarDays, calendarStatus };
+module.exports = { zonedToDate, parseIcsDays, parseIcsSessions, sessionsFor, pastSessionsFor, startCalendar, refresh, calendarDays, calendarStatus };

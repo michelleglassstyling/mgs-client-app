@@ -1,11 +1,16 @@
 // Business rules: levels, allowances, dates, business days and lead times.
 // Dates are plain 'YYYY-MM-DD' strings everywhere, so time zones never shift a day.
 
+// kind: which package family. yearLong: runs 12 months from her start date.
 const LEVELS = {
-  transformation: { title: 'The Transformation', sub: '', evolution: false },
-  evolution_sd: { title: 'The Evolution', sub: 'new client', evolution: true },
-  evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true },
+  transformation: { title: 'The Transformation', sub: '', evolution: false, kind: 'transformation' },
+  evolution_sd: { title: 'The Evolution', sub: 'new client', evolution: true, kind: 'evolution', yearLong: true },
+  evolution_grad: { title: 'The Evolution', sub: 'Transformation graduate', evolution: true, kind: 'evolution', yearLong: true },
+  front_row: { title: 'The Front Row', sub: '', evolution: false, kind: 'front_row', yearLong: true },
+  refinement: { title: 'The Style Refinement', sub: '', evolution: false, kind: 'refinement' },
 };
+const kindOf = (client) => (LEVELS[client && client.level] || {}).kind || null;
+const isYearLong = (level) => Boolean((LEVELS[level] || {}).yearLong);
 
 // Evolution allowances. "requestable" items are used up when she submits a request form.
 const ITEMS = [
@@ -35,6 +40,41 @@ const OCCASION_TYPES = {
 };
 
 const PICKS_BUSINESS_DAYS = 5;
+
+// ---------- The Front Row ----------
+const FRONT_ROW_INCLUDES = [
+  'Four private hours with me, one each quarter',
+  'About 5 pieces shopped for you after each private hour',
+  '5 looks styled with each shop, 20 for your year',
+  'A virtual try-on after each shop',
+  'The Front Row call every month',
+  'Our WhatsApp group',
+  'Every program in your library',
+  'Priority booking for seasonal shops',
+];
+
+// ---------- The Style Refinement ----------
+const REFINEMENT_INCLUDES = [
+  'Your style development: color analysis, body shape and your Style Code',
+  'A closet session',
+  '10 looks styled in your digital closet',
+];
+// Checked off from Michelle's calendar. The looks are done once she marks them, which also
+// sets the end date that finishes the package.
+const REFINEMENT_JOURNEY = [
+  { key: 'develop', label: 'Your style development: color, body shape and Style Code', test: (t) => /consult|colou?r|style\s*code|body/i.test(t) },
+  { key: 'closet', label: 'Closet session', test: (t) => /closet/i.test(t) },
+];
+function refinementJourney(past, upcoming, looksDone) {
+  const fits = (step, x) => !x.noAppt && step.test(String(x.title || ''));
+  const steps = REFINEMENT_JOURNEY.map((step) => {
+    if (looksDone || (past || []).some((x) => fits(step, x))) return { key: step.key, label: step.label, state: 'done' };
+    const next = (upcoming || []).find((x) => fits(step, x));
+    return next ? { key: step.key, label: step.label, state: 'booked', when: next.start } : { key: step.key, label: step.label, state: 'ahead' };
+  });
+  steps.push({ key: 'looks', label: '10 looks in your digital closet', state: looksDone ? 'done' : 'ahead' });
+  return steps;
+}
 
 // ---------- date helpers ----------
 function parse(d) {
@@ -188,12 +228,12 @@ function wardrobeOn(client, sessions = [], tz = 'America/New_York') {
     .filter((d) => d >= client.start_date).sort();
   return days[0] || null;
 }
-const isTransformation = (client) => Boolean(LEVELS[client.level]) && !LEVELS[client.level].evolution;
+const isTransformation = (client) => kindOf(client) === 'transformation';
 const graduateOn = (client) => (!isTransformation(client) || !client.start_date ? null
   : client.wardrobe_on || addDays(client.start_date, WARDROBE_FALLBACK_DAYS));
 // An end date Michelle sets on a Transformation client also marks her finished once it passes.
 const endedByDate = (client, onDate) => Boolean(client.end_date) && onDate > client.end_date;
-const isGraduate = (client, onDate) => { const g = graduateOn(client); return (Boolean(g) && onDate >= g) || (isTransformation(client) && endedByDate(client, onDate)); };
+const isGraduate = (client, onDate) => { const g = graduateOn(client); return (Boolean(g) && onDate >= g) || ((isTransformation(client) || kindOf(client) === 'refinement') && endedByDate(client, onDate)); };
 function voxerUntil(client) {
   const g = graduateOn(client);
   if (!g) return null;
@@ -210,10 +250,12 @@ const voxerOpen = (client, onDate) => {
   if (client.show_voxer === false) return false;
   const lvl = LEVELS[client.level];
   if (lvl && lvl.evolution) return !client.end_date || onDate <= client.end_date;
+  // The Front Row has its WhatsApp group instead, and The Update has no Voxer.
+  if (lvl && lvl.kind !== 'transformation') return false;
   const u = voxerUntil(client); return !u || onDate <= u;
 };
 // An Evolution year that is over: My Year goes away, and the "year is complete" card shows for 30 days.
-const yearEnded = (client, onDate) => Boolean(LEVELS[client.level] && LEVELS[client.level].evolution && client.end_date && onDate > client.end_date);
+const yearEnded = (client, onDate) => Boolean(isYearLong(client.level) && client.end_date && onDate > client.end_date);
 
 // When to ask for a Google review, while the joy is fresh: 7 days after her Transformation
 // wardrobe appointment, or the day her Evolution year ends.
@@ -221,7 +263,8 @@ const REVIEW_AFTER_WARDROBE_DAYS = 7;
 function reviewDue(client, onDate, pastSessions = [], tz = 'America/New_York') {
   const lvl = LEVELS[client.level];
   if (!lvl || !client.start_date) return false;
-  if (lvl.evolution) return Boolean(client.end_date) && onDate >= client.end_date;
+  if (lvl.yearLong) return Boolean(client.end_date) && onDate >= client.end_date;
+  if (lvl.kind !== 'transformation') return false;
   const wardrobe = pastSessions.find((x) => !x.noAppt && /wardrobe/i.test(String(x.title || ''))
     && x.start.toLocaleDateString('en-CA', { timeZone: tz }) >= client.start_date);
   if (!wardrobe) return false;
@@ -255,7 +298,7 @@ const START_HERE_DAYS = 21;
 const startHereDue = (client, onDate) => Boolean(client.start_date) && onDate >= client.start_date && daysBetween(client.start_date, onDate) < START_HERE_DAYS;
 
 // A note on the one-year anniversary of The Transformation, shown for a month.
-const anniversaryDue = (client, onDate) => !(LEVELS[client.level] || {}).evolution && Boolean(client.start_date)
+const anniversaryDue = (client, onDate) => kindOf(client) === 'transformation' && Boolean(client.start_date)
   && onDate >= addMonths(client.start_date, 12) && onDate < addDays(addMonths(client.start_date, 12), 30);
 
 // Evolution sessions the app counts from Michelle's Google Calendar, so she never logs them twice.
@@ -295,27 +338,48 @@ function prettyLength(min) {
 }
 
 // ---------- seasonal shop windows ----------
-// Windows are month-day pairs ("03-01" to "04-30"). Returns the open season, or null.
-function openSeason(onDate, win) {
+// Windows are month-day pairs ("03-01" to "04-30"). With priority booking on, Evolution clients and
+// Front Row members can see a season open earlier, on their own dates (spring_evolution_start,
+// spring_front_row_start and the same for fall). tiers: which early dates apply to this client.
+const MD = /^\d\d-\d\d$/;
+function priorityFrom(season, win, tiers) {
+  if (win.priority_on !== 'on' || !tiers || !tiers.length) return null;
+  const from = win[`${season}_start`];
+  const dates = tiers.map((t) => win[`${season}_${t}_start`]).filter((d) => MD.test(d || '') && d < from).sort();
+  return dates[0] || null;
+}
+// Returns { season, start, end, everyone, priority } or null. start is the day this client's window
+// opened (her priority day, or the day it opens for everyone); everyone is the day it opens for all.
+function openSeason(onDate, win, tiers = []) {
   const md = onDate.slice(5);
   for (const season of ['spring', 'fall']) {
     const from = win[`${season}_start`];
     const to = win[`${season}_end`];
-    if (!/^\d\d-\d\d$/.test(from || '') || !/^\d\d-\d\d$/.test(to || '')) continue;
-    if (md >= from && md <= to) {
+    if (!MD.test(from || '') || !MD.test(to || '')) continue;
+    const early = priorityFrom(season, win, tiers);
+    const begin = early || from;
+    if (md >= begin && md <= to) {
       const y = onDate.slice(0, 4);
-      return { season, start: `${y}-${from}`, end: `${y}-${to}` };
+      return { season, start: `${y}-${begin}`, end: `${y}-${to}`, everyone: `${y}-${from}`, priority: md < from };
     }
   }
   return null;
 }
-
-// Transformation clients count as graduates about six weeks after they start.
+// The early-access groups a client belongs to.
+function priorityTiers(client, onDate) {
+  const lvl = LEVELS[client.level];
+  const tiers = [];
+  const current = !(client.end_date && onDate > client.end_date);
+  if (lvl && lvl.evolution && current) tiers.push('evolution');
+  if (lvl && lvl.kind === 'front_row' && current) tiers.push('front_row');
+  return tiers;
+}
 
 // Which seasonal shop nudge a client should see on a date, if any:
 // 'evolution' (use one of hers), 'graduate' (book the standalone shop) or null.
+// priority: true while she is seeing it before it opens for everyone.
 function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
-  const open = openSeason(onDate, win);
+  const open = openSeason(onDate, win, priorityTiers(client, onDate));
   if (!open) return null;
   const lvl = LEVELS[client.level];
   if (!lvl) return null;
@@ -325,7 +389,7 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
     if (usedThisSeason > 0 || seasonalLeft <= 0) return null;
     return { kind: 'evolution', ...open };
   }
-  const graduated = ended || isGraduate(client, onDate);
+  const graduated = ended || isGraduate(client, onDate) || lvl.kind === 'front_row';
   return graduated ? { kind: 'graduate', ...open } : null;
 }
 
@@ -333,6 +397,8 @@ function seasonalNudge(client, usedThisSeason, seasonalLeft, onDate, win) {
 // Once Michelle marks picks ready, the client has 24 hours to mark each piece in Hue & Stripe.
 const PICKS_HOURS = 24;
 const REVIEW_PICKS_KINDS = ['Seasonal shop', 'The Update', 'Shopping day'];
+// How a picks label sits in a sentence: "Your Update picks", "Your Front Row picks", "Your seasonal shop picks".
+const picksWord = (label) => (label === 'The Update' ? 'Update' : label === 'Front Row' ? 'Front Row' : String(label || 'shopping').toLowerCase());
 function requestLabel(r) {
   if (r.kind === 'mini_shop') return 'Mini shop';
   if (r.kind === 'review_picks') return (r.details && r.details.label) || 'Shopping';
@@ -360,6 +426,7 @@ function afterSessionOffer(pastSessions, set, onDate, tz = 'America/New_York') {
 
 // ---------- next steps after a package ----------
 const RENEW_WINDOW_DAYS = 60;
+const FRONT_ROW_RENEW_DAYS = 30;
 
 // What a client sees about her next step: { renew, evolution, more } flags.
 // renew: Evolution client in the last 60 days of her year or up to 60 days after it ends.
@@ -371,6 +438,14 @@ function nextSteps(client, onDate) {
   const lvl = LEVELS[client.level];
   if (!lvl) return { renew: false, evolution: false, more: false };
   const suggest = client.show_evolution !== false;
+  // The Front Row: the alumni renewal shows for her last 30 days and closes when her year ends,
+  // because after that she rejoins at the full price (on Work With Me).
+  if (lvl.kind === 'front_row') {
+    if (!client.end_date) return { renew: false, evolution: false, more: false };
+    const toEnd = daysBetween(onDate, client.end_date);
+    return { renew: toEnd >= 0 && toEnd <= FRONT_ROW_RENEW_DAYS, evolution: false, more: onDate > client.end_date };
+  }
+  if (lvl.kind === 'refinement') return { renew: false, evolution: false, more: endedByDate(client, onDate) };
   if (lvl.evolution) {
     if (!client.end_date) return { renew: false, evolution: false, more: false };
     const toEnd = daysBetween(onDate, client.end_date);
@@ -386,7 +461,7 @@ function nextSteps(client, onDate) {
 function serviceEndedOn(client) {
   const lvl = LEVELS[client.level];
   if (!lvl) return null;
-  return lvl.evolution ? client.end_date || null : voxerUntil(client);
+  return lvl.kind === 'transformation' ? voxerUntil(client) : client.end_date || null;
 }
 // About 30 days after her service ends (and for past clients), these offers go to the top of
 // Work With Me, in this order. Everything else follows in the order set in Settings.
@@ -402,14 +477,72 @@ function orderOffers(offers, prioritize) {
   return offers.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o);
 }
 
+// ---------- Front Row quarters, shops and calls ----------
+// Her year has four quarters, each starting on the same day of the month as her start date.
+function frontRowQuarters(client) {
+  if (!client.start_date) return [];
+  return [1, 2, 3, 4].map((n) => ({ n, from: addMonths(client.start_date, 3 * (n - 1)), to: addDays(addMonths(client.start_date, 3 * n), -1) }));
+}
+function currentQuarter(client, onDate) {
+  return frontRowQuarters(client).find((q) => onDate >= q.from && onDate <= q.to) || null;
+}
+// The Front Row call: the second Thursday of every month, 12 to 2pm Eastern.
+function secondThursday(y, m) {
+  const firstDay = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const day = 1 + ((4 - firstDay + 7) % 7) + 7;
+  return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+// Michelle's changes, saved in Settings as lines like "2027-03-11>2027-03-18" (moved) or "2027-07-08>" (no call).
+function parseCallChanges(text) {
+  const out = {};
+  for (const line of String(text || '').split(/\n/)) {
+    const m = line.trim().match(/^(\d{4}-\d\d-\d\d)>(\d{4}-\d\d-\d\d)?$/);
+    if (m) out[m[1]] = m[2] || '';
+  }
+  return out;
+}
+// The next Front Row call dates from onDate, with Michelle's moved and cancelled calls applied.
+function frontRowCallDates(onDate, count = 1, changesText = '') {
+  const changes = parseCallChanges(changesText);
+  let [y, m] = onDate.split('-').map(Number);
+  m -= 1; if (m < 1) { m = 12; y -= 1; }
+  const out = [];
+  for (let i = 0; i < count + 14 && out.length < count + 2; i++) {
+    const usual = secondThursday(y, m);
+    const d = usual in changes ? changes[usual] : usual;
+    if (d && d >= onDate) out.push(d);
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
+  return [...new Set(out)].sort().slice(0, count);
+}
+const nextFrontRowCall = (onDate, changesText = '') => frontRowCallDates(onDate, 1, changesText)[0] || null;
+// Calendar titles the shop steps are matched on.
+const SHOP_CALL = { front_row: /private hour|quarterly|look[\s-]*ahead/i, update: /intake|the update/i };
+const TRYON = /try[\s-]*on/i;
+const isShopCall = (program, title) => !TRYON.test(String(title || '')) && Boolean(SHOP_CALL[program]) && SHOP_CALL[program].test(String(title || ''));
+const isTryOn = (title) => TRYON.test(String(title || ''));
+const TRYON_AFTER_DAYS = 7;
+// Where a Front Row or Update shop stands. shop: { call_done_on, request_id, request_status, ordered_at, tryon_done_on }.
+// call -> shopping -> picks (her 24 hours) -> on_the_way (a week after ordering) -> tryon -> done.
+function shopStage(shop, now = new Date()) {
+  if (!shop.call_done_on) return 'call';
+  if (!shop.request_id) return 'shopping';
+  if (!shop.ordered_at) return 'picks';
+  if (shop.tryon_done_on) return 'done';
+  return now.getTime() < tryOnOpens(shop).getTime() ? 'on_the_way' : 'tryon';
+}
+const tryOnOpens = (shop) => new Date(new Date(shop.ordered_at).getTime() + TRYON_AFTER_DAYS * 24 * 3600 * 1000);
+
 module.exports = {
+  kindOf, isYearLong, FRONT_ROW_INCLUDES, frontRowQuarters, currentQuarter, secondThursday, nextFrontRowCall, frontRowCallDates, parseCallChanges,
+  SHOP_CALL, isShopCall, isTryOn, TRYON_AFTER_DAYS, shopStage, tryOnOpens, picksWord,
   yearEnded,
   serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
-  nextSteps, RENEW_WINDOW_DAYS,
+  nextSteps, RENEW_WINDOW_DAYS, FRONT_ROW_RENEW_DAYS, REFINEMENT_INCLUDES, REFINEMENT_JOURNEY, refinementJourney,
   afterSessionOffer,
-  openSeason, seasonalNudge,
+  openSeason, seasonalNudge, priorityTiers,
   wardrobeOn, graduateOn, voxerUntil, voxerOpen, VOXER_AFTER_BIBLE_DAYS, VOXER_NO_BIBLE_DAYS, WARDROBE_FALLBACK_DAYS,
   picksDeadline, PICKS_HOURS, REVIEW_PICKS_KINDS, requestLabel,
   SESSION_TYPES, sessionMinutes, prettyLength,

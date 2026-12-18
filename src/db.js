@@ -142,6 +142,27 @@ CREATE TABLE IF NOT EXISTS activity (
 CREATE UNIQUE INDEX IF NOT EXISTS activity_one_visit_a_day ON activity (client_id, day) WHERE kind = 'visit';
 CREATE INDEX IF NOT EXISTS activity_client ON activity (client_id, created_at DESC);
 
+-- A Front Row quarter's shop, or an Update: her call, Michelle's picks (a review_picks request),
+-- the order, then her try-on about a week later. Calls and try-ons fill in from the calendar.
+CREATE TABLE IF NOT EXISTS shops (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  program TEXT NOT NULL,
+  quarter INTEGER,
+  call_done_on DATE,
+  request_id INTEGER REFERENCES requests(id) ON DELETE SET NULL,
+  ordered_at TIMESTAMPTZ,
+  tryon_done_on DATE,
+  tryon_email_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS shops_client ON shops (client_id);
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS front_row_since DATE;
+ALTER TABLE shops ADD COLUMN IF NOT EXISTS past_year BOOLEAN NOT NULL DEFAULT false;
+DROP INDEX IF EXISTS shops_one_per_quarter;
+-- One shop per quarter in her current Front Row year. A renewal moves last year's shops to past_year.
+CREATE UNIQUE INDEX IF NOT EXISTS shops_one_per_quarter_v2 ON shops (client_id, quarter) WHERE program = 'front_row' AND NOT past_year;
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

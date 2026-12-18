@@ -206,3 +206,9 @@ header.top .lounge { margin: .1rem 0 .3rem; font-family: 'Playfair Display', ser
 #pdf { width: 100%; }
 .pdfpage, .docimage { display: block; width: 100%; height: auto; margin: 0 0 14px; border: 1px solid #D9BF98; background: #fff; }
 .pdfpage canvas { display: block; width: 100%; height: auto; }
+
+/* Front Row: what is included */
+.includes { margin-top: 14px; border-top: 1px solid rgba(212,175,55,.35); padding-top: 10px; }
+.includes summary { cursor: pointer; font-style: italic; }
+.includes ul { margin: 8px 0 0; padding-left: 20px; }
+.includes li { margin: 4px 0; }
