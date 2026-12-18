@@ -28,7 +28,7 @@ async function libraryLine() {
   const set = await referrals.getSettings();
   return set.library_url ? `<p class="library center">Own any of my courses or products? <a href="${esc(set.library_url)}" target="_blank" rel="noopener">Log in here</a>.</p>` : '';
 }
-function hueBtn(client, label = 'Take me to my Closet App') {
+function hueBtn(client, label = 'Take me to My Closet') {
   const url = client.hue_url || process.env.HUE_URL || '';
   return url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : '';
 }
