@@ -199,3 +199,10 @@ table.todo td.act form { display: inline-block; }
 
 /* app name under the logo */
 header.top .lounge { margin: .1rem 0 .3rem; font-family: 'Playfair Display', serif; font-style: italic; font-size: 1.35rem; color: #8C6D16; }
+
+/* Document viewer: a Back button that stays at the top, pages that fit the phone */
+.docbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; background: #FAF7F2; border-bottom: 1px solid #D4AF37; margin-bottom: 14px; }
+.doctitle { font-size: 1.6rem; }
+#pdf { width: 100%; }
+.pdfpage, .docimage { display: block; width: 100%; height: auto; margin: 0 0 14px; border: 1px solid #D9BF98; background: #fff; }
+.pdfpage canvas { display: block; width: 100%; height: auto; }
