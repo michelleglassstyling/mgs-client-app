@@ -119,5 +119,6 @@ async function useToken(token) {
 
 // A private address for Michelle's to-do calendar feed. Changing SESSION_SECRET changes it.
 const feedToken = () => sign('calendar-feed').slice(0, 40);
+const hookToken = () => sign('kajabi-purchases').slice(0, 40);
 
-module.exports = { feedToken, loadUser, setSession, clearSession, setView, clearView, sendSignInLink, useToken, isAdminEmail };
+module.exports = { feedToken, hookToken, loadUser, setSession, clearSession, setView, clearView, sendSignInLink, useToken, isAdminEmail };

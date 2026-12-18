@@ -76,6 +76,44 @@ function refinementJourney(past, upcoming, looksDone) {
   return steps;
 }
 
+// ---------- Kajabi purchases ----------
+// Which package a Kajabi offer is, from its title. Anything else returns null.
+function kajabiPackage(title) {
+  const t = String(title || '').toLowerCase();
+  if (/front row/.test(t)) return /alumni|renew/.test(t) ? 'front_row_renew' : /masterclass/.test(t) ? null : 'front_row';
+  if (/evolution/.test(t)) return 'evolution';
+  if (/style refinement/.test(t)) return 'refinement';
+  if (/\bupdate\b/.test(t)) return 'update';
+  if (/transformation/.test(t)) return 'transformation';
+  return null;
+}
+
+// What The Lounge does with a purchase. client is her record (or null), pkg from kajabiPackage.
+// Returns { action, level, start }:
+//   new: add her and send her invitation    change: move a finished client into the new package
+//   renew: start her next year              update: start The Update in her app
+//   tell: email Michelle, change nothing    note: only note it on her activity
+function kajabiPlan(pkg, client, onDate) {
+  if (!pkg) return { action: client ? 'note' : 'ignore' };
+  if (pkg === 'update') return client ? { action: 'update' } : { action: 'tell', why: 'not_in_lounge' };
+  const kind = pkg === 'front_row_renew' ? 'front_row' : pkg;
+  const level = kind === 'evolution' ? (client && kindOf(client) === 'transformation' ? 'evolution_grad' : 'evolution_sd') : kind;
+  if (!client) return { action: 'new', level, start: onDate };
+  const ends = serviceEndedOn(client);
+  const finished = (ends && ends < onDate) || isGraduate(client, onDate);
+  const same = kindOf(client) === kind;
+  if (same && (kind === 'front_row' || kind === 'evolution')) {
+    const toEnd = client.end_date ? daysBetween(onDate, client.end_date) : null;
+    const window = kind === 'front_row' ? FRONT_ROW_RENEW_DAYS : RENEW_WINDOW_DAYS;
+    if (toEnd === null || toEnd > window) return pkg === 'front_row_renew' ? { action: 'tell', why: 'too_early' } : { action: 'note' };
+    return { action: 'renew', level: client.level, start: toEnd >= 0 ? client.end_date : onDate };
+  }
+  if (same && !finished) return { action: 'note' };
+  if (kind === 'evolution' && kindOf(client) === 'transformation') return { action: 'change', level, start: onDate };
+  if (!finished && client.start_date) return { action: 'tell', why: 'active', level };
+  return { action: 'change', level, start: onDate };
+}
+
 // ---------- date helpers ----------
 function parse(d) {
   const [y, m, day] = String(d).slice(0, 10).split('-').map(Number);
@@ -540,6 +578,7 @@ module.exports = {
   serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
+  kajabiPackage, kajabiPlan,
   nextSteps, RENEW_WINDOW_DAYS, FRONT_ROW_RENEW_DAYS, REFINEMENT_INCLUDES, REFINEMENT_JOURNEY, refinementJourney,
   afterSessionOffer,
   openSeason, seasonalNudge, priorityTiers,

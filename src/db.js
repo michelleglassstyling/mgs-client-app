@@ -163,6 +163,17 @@ DROP INDEX IF EXISTS shops_one_per_quarter;
 -- One shop per quarter in her current Front Row year. A renewal moves last year's shops to past_year.
 CREATE UNIQUE INDEX IF NOT EXISTS shops_one_per_quarter_v2 ON shops (client_id, quarter) WHERE program = 'front_row' AND NOT past_year;
 
+-- Purchases Kajabi sent through Zapier, so each one is handled once, and what The Lounge did.
+CREATE TABLE IF NOT EXISTS kajabi_purchases (
+  key TEXT PRIMARY KEY,
+  email TEXT,
+  name TEXT,
+  offer TEXT,
+  result TEXT,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Words and links Michelle edits on her Settings page.
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
