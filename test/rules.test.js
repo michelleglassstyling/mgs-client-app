@@ -282,3 +282,36 @@ test('The Style Refinement steps', () => {
   assert.strictEqual(ids(R.refinementJourney([], [], true)), 'develop:done closet:done looks:done');
   assert.deepStrictEqual(R.nextSteps({ level: 'refinement', start_date: '2027-01-01', end_date: '2027-03-01' }, '2027-03-02'), { renew: false, evolution: false, more: true });
 });
+
+test('Kajabi purchases: which package and what to do', () => {
+  const P = R.kajabiPackage;
+  assert.strictEqual(P('The TRANSFORMATION '), 'transformation');
+  assert.strictEqual(P('The Transformation - Deposit'), 'transformation');
+  assert.strictEqual(P('The EVOLUTION (12 Monthly Payments)'), 'evolution');
+  assert.strictEqual(P('The Front Row: Your Year-Round Style Advisory Board'), 'front_row');
+  assert.strictEqual(P('The Front Row: Alumni Renewal'), 'front_row_renew');
+  assert.strictEqual(P('The Front Row: Lifetime Masterclasses'), null);
+  assert.strictEqual(P('The Style Refinement'), 'refinement');
+  assert.strictEqual(P('The UPDATE package'), 'update');
+  assert.strictEqual(P('The Style Lab: Put Outfits Together Like a Stylist'), null);
+  assert.strictEqual(P('Styled for Stage'), null);
+
+  const t = '2027-03-01';
+  const plan = R.kajabiPlan;
+  assert.deepStrictEqual(plan('front_row', null, t), { action: 'new', level: 'front_row', start: t });
+  assert.deepStrictEqual(plan('evolution', null, t), { action: 'new', level: 'evolution_sd', start: t });
+  assert.deepStrictEqual(plan(null, null, t), { action: 'ignore' });
+  assert.deepStrictEqual(plan('update', null, t), { action: 'tell', why: 'not_in_lounge' });
+  const fr = { level: 'front_row', start_date: '2026-03-20', end_date: '2027-03-20' };
+  assert.deepStrictEqual(plan('front_row_renew', fr, t), { action: 'renew', level: 'front_row', start: '2027-03-20' }, 'renews from her end date');
+  assert.deepStrictEqual(plan('front_row_renew', fr, '2027-01-01'), { action: 'tell', why: 'too_early' });
+  assert.deepStrictEqual(plan('front_row', { ...fr, end_date: '2027-02-01' }, t), { action: 'renew', level: 'front_row', start: t }, 'came back after her year ended');
+  assert.deepStrictEqual(plan(null, fr, t), { action: 'note' });
+  const tr = { level: 'transformation', start_date: '2027-02-20', end_date: null };
+  assert.deepStrictEqual(plan('transformation', tr, t), { action: 'note' }, 'deposit, then the balance');
+  assert.deepStrictEqual(plan('evolution', tr, t), { action: 'change', level: 'evolution_grad', start: t });
+  assert.deepStrictEqual(plan('update', tr, t), { action: 'update' });
+  const ref = { level: 'refinement', start_date: '2026-10-01', end_date: null };
+  assert.deepStrictEqual(plan('front_row', ref, t), { action: 'tell', why: 'active', level: 'front_row' });
+  assert.deepStrictEqual(plan('front_row', { ...ref, end_date: '2027-01-15' }, t), { action: 'change', level: 'front_row', start: t });
+});

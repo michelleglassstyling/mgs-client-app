@@ -3,7 +3,8 @@ const R = require('./rules');
 const db = require('./db');
 const usage = require('./usage');
 const { layout, esc, sec, flash, sessionWhen, sessionHow } = require('./views');
-const { sendSignInLink, setView, clearView, feedToken } = require('./auth');
+const { sendSignInLink, setView, clearView, feedToken, hookToken } = require('./auth');
+const kajabi = require('./kajabi');
 const seasonal = require('./seasonal');
 const multer = require('multer');
 const { send } = require('./email');
@@ -269,7 +270,8 @@ router.get('/clients/:id', async (req, res, next) => {
     const act = await activity.summary(c);
     const what = (e) => (e.kind === 'document' ? `Opened ${esc(e.detail || 'a document')}`
       : e.kind === 'offer' ? `Tapped ${esc(e.detail || 'an offer')}`
-      : e.kind === 'referral_visit' ? 'A friend opened her referral link' : esc(e.kind));
+      : e.kind === 'referral_visit' ? 'A friend opened her referral link'
+      : e.kind === 'purchase' ? `Bought ${esc(e.detail || 'something in Kajabi')}` : esc(e.kind));
     body += sec('Her activity');
     body += act.first_in
       ? `<p>First signed in ${esc(when(act.first_in))}. Last in The Lounge ${esc(when(act.last_in))}. Opened it on ${act.days30} ${act.days30 === 1 ? 'day' : 'days'} in the last 30.</p>`
@@ -619,11 +621,19 @@ router.get('/settings', async (req, res, next) => {
       ? `<textarea name="${key}" rows="${rows}">${esc(set[key])}</textarea>`
       : `<input name="${key}" value="${esc(set[key])}" placeholder="https://">`}${hint ? `<span class="small">${esc(hint)}</span>` : ''}</label>`;
     const feed = `${baseUrl(req)}/feed/${feedToken()}.ics`;
+    const hook = `${baseUrl(req)}/hooks/kajabi/${hookToken()}`;
+    const bought = await kajabi.recent(10);
     res.send(page(req, 'Settings', `<a class="back" href="/admin">Back</a><h1>Settings</h1>${flash(req.query.msg)}
       <section class="card"><h2>Your to-dos on your Google Calendar</h2>
         <p>Add this private link to Google Calendar once, and every mini shop due date, Occasion Styling date and 24-hour pick deadline shows up there by itself.</p>
         <p><input readonly value="${esc(feed)}" onclick="this.select()" aria-label="Your private calendar link"></p>
         <p class="small">In Google Calendar on a computer: next to "Other calendars," click the plus sign, choose "From URL," paste this link and click "Add calendar." Google refreshes it every few hours, so a brand new request can take a little while to appear. Keep this link private, because anyone with it can see your client names and dates.</p>
+      </section>
+      <section class="card"><h2>Kajabi purchases</h2>
+        <p>When someone buys The Transformation, The Evolution, The Front Row, The Front Row: Alumni Renewal, The Style Refinement or The Update, Kajabi tells The Lounge through Zapier. The Lounge adds a new client and sends her invitation, starts a renewed year, moves a graduate into The Evolution, or starts The Update, then emails you what it did.</p>
+        <p><input readonly value="${esc(hook)}" onclick="this.select()" aria-label="Your private Kajabi purchases address"></p>
+        <p class="small">This is the address your Zap sends each purchase to. Keep it private.</p>
+        ${bought.length ? `<div class="tablewrap"><table><thead><tr><th>Bought</th><th>What The Lounge did</th></tr></thead><tbody>${bought.map((b) => `<tr><td><strong>${esc(b.name || b.email)}</strong><br><span class="small">${esc(b.offer)} · ${esc(R.prettyShort(b.created_at.toISOString().slice(0, 10)))}</span></td><td>${esc(b.result || 'Working on it')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="small">No purchases have come in yet.</p>'}
       </section>
       <form method="post" action="/admin/settings" class="grid2">
         <h2 class="full">Referral page</h2>
