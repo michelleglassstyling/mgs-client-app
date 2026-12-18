@@ -11,6 +11,7 @@ const MAX_MB = 50;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024, files: 1 } });
 const calendar = require('./calendar');
 const referrals = require('./referrals');
+const shops = require('./shops');
 
 const router = express.Router();
 const { baseUrl } = require('./url');
@@ -44,9 +45,8 @@ function cleanClient(body) {
     notes: String(body.notes || '').trim() || null,
     show_evolution: body.show_evolution === 'on',
     show_voxer: body.show_voxer === 'on',
-    front_row: body.front_row === 'on',
   };
-  if (R.LEVELS[c.level].evolution && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
+  if (R.isYearLong(c.level) && c.start_date && !c.end_date) c.end_date = R.addMonths(c.start_date, 12);
   return c;
 }
 
@@ -57,12 +57,11 @@ function clientForm(c = {}, action, button, referrerOptions = '') {
     <label>Package<select name="level" required>${levelOptions(c.level)}</select><span class="small">Picked the wrong one? Change it here and click Save changes. Everything else stays.</span></label>
     <label>Payment status<select name="payment_status"><option value="active" ${c.payment_status !== 'paused' ? 'selected' : ''}>Active</option><option value="paused" ${c.payment_status === 'paused' ? 'selected' : ''}>Paused</option></select></label>
     <label>Start date (first payment)<input type="date" name="start_date" value="${esc(c.start_date)}"></label>
-    <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">The Evolution: leave blank and the app sets it 12 months after the start date. The Transformation: optional. Once this date passes, she counts as finished (Work With Me, The Update and her next steps open).</span></label>
+    <label>End date<input type="date" name="end_date" value="${esc(c.end_date)}"><span class="small">The Evolution and The Front Row: leave blank and the app sets it 12 months after the start date. The Transformation: optional. Once this date passes, she counts as finished (Work With Me, The Update and her next steps open).</span></label>
     <label class="full">Her Hue &amp; Stripe link<input name="hue_url" value="${esc(c.hue_url)}" placeholder="https://"></label>
     <label class="full check"><input type="checkbox" name="show_evolution" ${c.show_evolution === false ? '' : 'checked'}> Suggest The Evolution to her<span class="small">Untick this and she never sees The Evolution in her app, as a first year or a renewal. Nothing tells her it is off.</span></label>
     <label class="full check"><input type="checkbox" name="show_voxer" ${c.show_voxer === false ? '' : 'checked'}> Voxer follows her plan<span class="small">Leave this ticked and Voxer opens and closes on its own: through two weeks after her Style Bible for The Transformation, all year for The Evolution. Untick it only if you need to turn Voxer off early, for example after a glitch. Ticking it again never keeps Voxer open past her planned date.</span></label>
-    <label class="full check"><input type="checkbox" name="front_row" ${c.front_row ? 'checked' : ''}> Front Row member<span class="small">Tick this and she gets priority booking for seasonal shops on your Front Row dates in Settings, with her own early invitation.</span></label>
-        <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
+    <label class="full">Private notes (she never sees these)<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
     ${referrerOptions ? `<label class="full">Referred by<select name="referred_by"><option value="">Nobody, or I am not sure</option>${referrerOptions}</select><span class="small">If a friend's referral link sent her, the app finds it by her email. Choose a name here when she used a different email.</span></label>` : ''}
     <div class="full"><button class="btn">${esc(button)}</button></div>
   </form>`;
@@ -103,13 +102,20 @@ async function todoHtml(clients, open, owed, t) {
   for (const row of clients) {
     const m = await usage.withMilestones(row);
     const lvl = R.LEVELS[m.level] || {};
-    if (!lvl.evolution && m.wardrobe_on && m.wardrobe_on <= t && !m.bible_on && R.daysBetween(m.wardrobe_on, t) <= 60) {
+    if (lvl.kind === 'transformation' && m.wardrobe_on && m.wardrobe_on <= t && !m.bible_on && R.daysBetween(m.wardrobe_on, t) <= 60) {
       items.push({ sort: m.wardrobe_on, id: m.id, who: m.name, what: 'Upload her Style Bible', when: `Wardrobe appointment was ${R.prettyShort(m.wardrobe_on)}`, acts: '<span class="small">Checks itself off when you upload it</span>' });
     }
     if (lvl.evolution) {
       const n = await seasonal.nudgeFor(m, set, t);
       if (n && n.kind === 'evolution') items.push({ sort: n.end, id: m.id, who: m.name, what: `Book her ${n.season} seasonal shop`, when: `The window closes ${R.prettyShort(n.end)}`, acts: '<span class="small">Checks itself off once it is on your calendar</span>' });
     }
+  }
+  const { rows: shopping } = await db.q("SELECT s.*, c.name FROM shops s JOIN clients c ON c.id=s.client_id WHERE s.call_done_on IS NOT NULL AND s.request_id IS NULL");
+  for (const s of shopping) {
+    items.push({ sort: s.call_done_on, id: s.client_id, who: s.name,
+      what: s.program === 'front_row' ? `Front Row shop, quarter ${s.quarter}: about 5 pieces and 5 looks` : 'The Update: shop her picks',
+      when: `${s.program === 'front_row' ? 'Private hour' : 'Intake call'} was ${R.prettyShort(s.call_done_on)}`,
+      acts: `<form method="post" action="/admin/shops/${s.id}/picks"><input type="hidden" name="from" value="list"><button class="btn sm">Picks are ready</button></form>` });
   }
   items.sort((x, y) => String(x.sort).localeCompare(String(y.sort)));
   let html = sec('Your to-do list');
@@ -142,12 +148,12 @@ router.get('/', async (req, res, next) => {
       body += `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Level</th><th>End date</th><th>Payment</th><th>Last in The Lounge</th><th>Left this year</th></tr></thead><tbody>${clients.map((c) => {
         const list = R.allowances(c.level, usedMap[c.id] || {});
         const ended = c.end_date && t > c.end_date;
-        return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a>${c.front_row ? ' <span class="tag">Front Row</span>' : ''}</td>
+        return `<tr><td><a href="/admin/clients/${c.id}">${esc(c.name)}</a></td>
           <td>${esc(levelName(c.level))}</td>
           <td>${c.end_date ? esc(R.prettyShort(c.end_date)) + (ended ? ' <span class="tag">ended</span>' : '') : ''}</td>
           <td>${c.payment_status === 'paused' ? '<span class="tag warn">Paused</span>' : 'Active'}</td>
           <td class="small">${seen[c.id] ? esc(when(seen[c.id])) : '<span class="tag">Never</span>'}</td>
-          <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : 'Transformation package'}</td></tr>`;
+          <td class="small">${list.length ? list.map((a) => `${esc(a.short)} ${a.left}/${a.total}`).join(' · ') : R.kindOf(c) === 'front_row' ? (R.currentQuarter(c, t) ? `Quarter ${R.currentQuarter(c, t).n} of 4` : '') : R.kindOf(c) === 'update' ? 'The Update' : 'Transformation package'}</td></tr>`;
       }).join('')}</tbody></table></div>`;
     }
     res.send(page(req, 'Admin', body));
@@ -169,8 +175,9 @@ router.post('/clients', async (req, res, next) => {
     if (!c.name || !c.email) return res.redirect('/admin/clients/new');
     const existing = await db.clientByEmail(c.email);
     if (existing) return res.redirect(`/admin/clients/${existing.id}?msg=${encodeURIComponent('That email already belongs to this client.')}`);
-    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer,front_row) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, c.front_row]);
+    const { rows: [row] } = await db.q('INSERT INTO clients (name,email,level,start_date,end_date,payment_status,hue_url,notes,show_evolution,show_voxer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer]);
+    if (c.level === 'update') await db.q("INSERT INTO shops (client_id, program) VALUES ($1,'update')", [row.id]);
     const referrer = await referrals.creditNewClient({ ...c, id: row.id }, Number(req.body.referred_by) || null);
     const msg = referrer
       ? `Client saved. ${referrer.name} referred her, so ${referrer.name.split(' ')[0]} has earned an Outfit Refresh, and the app has emailed her the good news. Send this client an invitation when you are ready.`
@@ -201,7 +208,7 @@ router.get('/clients/:id', async (req, res, next) => {
 
     if (c.payment_status === 'paused') body += `<div class="flash warn">Paused. Her request forms are locked, and her end date stays ${esc(R.prettyShort(c.end_date))}.</div>`;
 
-    if (!evo) {
+    if (R.kindOf(c) === 'transformation') {
       const m = await usage.withMilestones(c);
       const until = R.voxerUntil(m);
       const steps = R.nextSteps(m, t);
@@ -220,7 +227,7 @@ router.get('/clients/:id', async (req, res, next) => {
         <label>Her first Evolution payment date<input type="date" name="start_date" required value="${t}"></label>
         <div><p class="small">She keeps her history, and her Voxer access becomes year-long.</p><button class="btn">Move to The Evolution</button></div>
       </form>`;
-    } else {
+    } else if (evo) {
       body += sec(`Her year: ${R.prettyShort(c.start_date)} to ${R.prettyShort(c.end_date)}`);
       body += `<p class="small">Seasonal shops, closet edits and quarterly calls count on their own once they happen on your Google Calendar with her as a guest. Mini shops and Occasion Stylings count when she sends a request. Use Log only for something that was never on your calendar.</p>`;
       body += `<div class="tablewrap"><table><thead><tr><th>Item</th><th>Used</th><th>Left</th><th>Log one</th><th>Adjust</th></tr></thead><tbody>${list.map((a) => `
@@ -229,6 +236,8 @@ router.get('/clients/:id', async (req, res, next) => {
         <td><form method="post" action="/admin/clients/${c.id}/usage" class="mini"><input type="hidden" name="item" value="${a.key}"><input type="hidden" name="amount" value="-1"><input type="hidden" name="note" value="Given back by Michelle"><button class="btn sm ghost" ${a.used <= 0 ? 'disabled' : ''}>Give one back</button></form></td></tr>`).join('')}</tbody></table></div>
         <p class="small">"Give one back" undoes one use, for example when you make an exception.</p>`;
     }
+
+    body += await shopsAdminHtml(c, t);
 
     body += sec('Requests and picks');
     body += `<form method="post" action="/admin/clients/${c.id}/picks" class="actions inline picks-form">
@@ -307,6 +316,86 @@ router.get('/clients/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ---------- Front Row quarters and Updates ----------
+const STAGE_NOTE = {
+  call: 'Waiting for her call',
+  shopping: 'Your turn: shop her picks',
+  picks: 'Her 24 hours to choose',
+  on_the_way: 'Ordered. Her try-on button opens a week after the order',
+  tryon: 'Her try-on button is showing',
+  done: 'Complete',
+};
+function shopActions(s) {
+  if (s.stage === 'shopping') return `<form method="post" action="/admin/shops/${s.id}/picks"><button class="btn sm">Picks are ready</button></form>`;
+  if (s.stage === 'picks' && s.request_status === 'picks_ready') return tick(`/admin/requests/${s.request_id}/done`, 'Ordered').replace('<input type="hidden" name="from" value="list">', '');
+  if (s.stage === 'call' && s.program === 'update') return `<form method="post" action="/admin/shops/${s.id}/call"><button class="btn sm ghost">Intake call done</button></form>`;
+  if (s.stage === 'on_the_way' || s.stage === 'tryon') return `<form method="post" action="/admin/shops/${s.id}/tryon"><button class="btn sm ghost">Try-on done</button></form>`;
+  return '';
+}
+const shopDate = (s) => [s.call_done_on && `Call ${R.prettyShort(s.call_done_on)}`, s.ordered_at && `Ordered ${when(s.ordered_at)}`, s.tryon_done_on && `Try-on ${R.prettyShort(s.tryon_done_on)}`].filter(Boolean).join(' · ');
+
+async function shopsAdminHtml(c, t) {
+  const list = await shops.listFor(c);
+  let html = '';
+  if (R.kindOf(c) === 'front_row') {
+    html += sec(c.start_date ? `Her Front Row year: ${R.prettyShort(c.start_date)} to ${R.prettyShort(c.end_date)}` : 'Her Front Row year');
+    if (!c.start_date) return html + '<p class="small">Add her start date below, and her four quarters fill in.</p>';
+    html += `<p class="small">Each quarter: her private hour, then you shop about 5 pieces and style 5 looks, then her try-on. Her private hour and try-on check themselves off once they happen on your Google Calendar with her as a guest. You only click Picks are ready and Ordered, the same as every shop.</p>`;
+    html += `<div class="tablewrap"><table><thead><tr><th>Quarter</th><th>Where she is</th><th></th></tr></thead><tbody>${R.frontRowQuarters(c).map((q) => {
+      const s = list.find((x) => x.program === 'front_row' && x.quarter === q.n);
+      const started = t >= q.from;
+      const where = s ? `${esc(STAGE_NOTE[s.stage])}<br><span class="small">${esc(shopDate(s))}</span>`
+        : started ? 'Waiting for her private hour' : `<span class="small">Opens ${esc(R.prettyShort(q.from))}</span>`;
+      const act = s ? shopActions(s) : started ? `<form method="post" action="/admin/clients/${c.id}/front-row/${q.n}/call"><button class="btn sm ghost">Private hour done</button></form>` : '';
+      return `<tr><td><strong>Quarter ${q.n}</strong><br><span class="small">${esc(R.prettyShort(q.from))} to ${esc(R.prettyShort(q.to))}</span></td><td>${where}</td><td>${act}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    return html;
+  }
+  const updates = list.filter((s) => s.program === 'update');
+  html += sec('The Update');
+  html += updates.length ? `<div class="tablewrap"><table><tbody>${updates.map((s) => `<tr><td><strong>Started ${esc(when(s.created_at))}</strong></td><td>${esc(STAGE_NOTE[s.stage])}<br><span class="small">${esc(shopDate(s))}</span></td><td>${shopActions(s)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const open = updates.some((s) => s.stage !== 'done');
+  html += open ? '<p class="small">Her intake call and try-on check themselves off once they happen on your Google Calendar with her as a guest. Use the buttons only if one was never on your calendar.</p>'
+    : `<form method="post" action="/admin/clients/${c.id}/update-start" class="actions inline"><button class="btn sm ghost">She bought The Update: start it in her app</button></form>
+      <p class="small">Her app then walks her through it: her 30-minute intake call, your picks with her 24-hour countdown, and a button to book her try-on a week after you order.</p>`;
+  return html;
+}
+
+router.post('/clients/:id/front-row/:q/call', async (req, res, next) => {
+  try {
+    const q = Number(req.params.q);
+    if ([1, 2, 3, 4].includes(q)) await shops.markCall(req.params.id, 'front_row', q);
+    back(res, req.params.id, 'Marked. Her shop for this quarter is on your to-do list.');
+  } catch (err) { next(err); }
+});
+router.post('/clients/:id/update-start', async (req, res, next) => {
+  try {
+    await db.q("INSERT INTO shops (client_id, program) VALUES ($1,'update')", [req.params.id]);
+    back(res, req.params.id, 'The Update is started in her app.');
+  } catch (err) { next(err); }
+});
+router.post('/shops/:id/call', async (req, res, next) => {
+  try {
+    const { rows: [s] } = await db.q('UPDATE shops SET call_done_on=COALESCE(call_done_on, $2) WHERE id=$1 RETURNING client_id', [req.params.id, R.today()]);
+    s ? back(res, s.client_id, 'Marked. Her shop is on your to-do list.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+router.post('/shops/:id/picks', async (req, res, next) => {
+  try {
+    const done = await shops.picksReady(req.params.id);
+    if (!done) return res.redirect('/admin');
+    const c = await db.clientById(done.shop.client_id);
+    await send(picksEmail(c, picksWord(done.label)));
+    after(req, res, c.id, `${c.name.split(' ')[0]} has been emailed, and her 24-hour countdown has started. She gets a reminder after 20 hours.`);
+  } catch (err) { next(err); }
+});
+router.post('/shops/:id/tryon', async (req, res, next) => {
+  try {
+    const { rows: [s] } = await db.q('UPDATE shops SET tryon_done_on=COALESCE(tryon_done_on, $2) WHERE id=$1 RETURNING client_id', [req.params.id, R.today()]);
+    s ? back(res, s.client_id, 'Try-on marked done.') : res.redirect('/admin');
+  } catch (err) { next(err); }
+});
+
 const back = (res, id, msg) => res.redirect(`/admin/clients/${id}?msg=${encodeURIComponent(msg)}`);
 // Document messages show right next to the upload form, so they are never missed at the top of the page.
 const backDoc = (res, id, msg, ok = false) => res.redirect(`/admin/clients/${id}?docmsg=${encodeURIComponent(msg)}${ok ? '&docok=1' : ''}#documents`);
@@ -316,13 +405,14 @@ router.post('/clients/:id', async (req, res, next) => {
     const c = cleanClient(req.body);
     const other = await db.clientByEmail(c.email);
     if (other && String(other.id) !== String(req.params.id)) return back(res, req.params.id, 'Another client already uses that email.');
-    // Switching from The Evolution to The Transformation: drop the end date The Evolution filled in
-    // on its own (12 months after the start), so she is not marked finished by mistake.
+    // Switching from a year-long package (The Evolution or The Front Row) to one that is not: drop the
+    // end date the app filled in on its own (12 months after the start), so she is not marked finished by mistake.
     const before = await db.clientById(req.params.id);
-    if (before && R.LEVELS[before.level] && R.LEVELS[before.level].evolution && !R.LEVELS[c.level].evolution
+    if (before && R.isYearLong(before.level) && !R.isYearLong(c.level)
       && c.start_date && c.end_date === R.addMonths(c.start_date, 12)) c.end_date = null;
-    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10,front_row=$11 WHERE id=$12',
-      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, c.front_row, req.params.id]);
+    await db.q('UPDATE clients SET name=$1,email=$2,level=$3,start_date=$4,end_date=$5,payment_status=$6,hue_url=$7,notes=$8,show_evolution=$9,show_voxer=$10 WHERE id=$11',
+      [c.name, c.email, c.level, c.start_date, c.end_date, c.payment_status, c.hue_url, c.notes, c.show_evolution, c.show_voxer, req.params.id]);
+    if (c.level === 'update') await db.q("INSERT INTO shops (client_id, program) SELECT $1,'update' WHERE NOT EXISTS (SELECT 1 FROM shops WHERE client_id=$1 AND program='update')", [req.params.id]);
     back(res, req.params.id, 'Saved.');
   } catch (err) { next(err); }
 });
@@ -431,7 +521,7 @@ function picksEmail(c, what) {
     text: `Hi ${c.name.split(' ')[0]},\n\nYour ${what} picks are waiting for you in your Hue & Stripe closet.${c.hue_url ? `\n\n${c.hue_url}` : ''}\n\nYou have 24 hours to choose. Please put a heart on each piece you would like me to order, and if I asked you about a color, leave a comment next to the heart. You can watch the countdown in your app. Pieces can sell out quickly, and I don't re-source anything that sells out before you choose, so the sooner you decide, the more of your favorites we get. Anything that doesn't work for you once it arrives, you mail back yourself.\n\nWith love,\nMichelle`,
   };
 }
-const picksWord = (label) => (label === 'The Update' ? 'Update' : String(label).toLowerCase());
+const picksWord = R.picksWord;
 
 router.post('/requests/:id/picks-ready', async (req, res, next) => {
   try {
@@ -457,6 +547,7 @@ router.post('/clients/:id/picks', async (req, res, next) => {
 router.post('/requests/:id/done', async (req, res, next) => {
   try {
     const { rows: [r] } = await db.q("UPDATE requests SET status='done' WHERE id=$1 RETURNING client_id", [req.params.id]);
+    if (r) await shops.ordered(req.params.id);
     r ? after(req, res, r.client_id, 'Checked off.') : res.redirect('/admin');
   } catch (err) { next(err); }
 });
@@ -525,17 +616,26 @@ router.get('/settings', async (req, res, next) => {
         <label>Fall closes<input name="fall_end" value="${esc(set.fall_end)}" pattern="\\d\\d-\\d\\d" placeholder="10-31"></label>
         ${field('seasonal_shop_url', 'Where graduates book or buy a Seasonal Shop', 0, 'Your Kajabi checkout or booking link. Graduates only see the Seasonal Shop note when this is filled in.')}
         <h3 class="full">Priority booking</h3>
-        <p class="full small">Evolution clients and Front Row members can book each season before it opens for everyone. On their date, they see an early invitation in their app and get an email. Everyone else sees the season on the opens date above. Leave a date empty and that group waits for the opens date. Tick Front Row member on a client's page to include her.</p>
+        <p class="full small">Evolution clients and Front Row members can book each season before it opens for everyone. On their date, they see an early invitation in their app and get an email. Everyone else sees the season on the opens date above. Leave a date empty and that group waits for the opens date. Front Row members are every client on The Front Row package.</p>
         <label class="full">Priority booking<select name="priority_on"><option value="off" ${set.priority_on !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.priority_on === 'on' ? 'selected' : ''}>On: early invitations on the dates below</option></select></label>
         <label>Spring: Evolution clients from<input name="spring_evolution_start" value="${esc(set.spring_evolution_start)}" pattern="\\d\\d-\\d\\d" placeholder="02-15"></label>
         <label>Spring: Front Row members from<input name="spring_front_row_start" value="${esc(set.spring_front_row_start)}" pattern="\\d\\d-\\d\\d" placeholder="02-22"></label>
         <label>Fall: Evolution clients from<input name="fall_evolution_start" value="${esc(set.fall_evolution_start)}" pattern="\\d\\d-\\d\\d" placeholder="08-15"></label>
         <label>Fall: Front Row members from<input name="fall_front_row_start" value="${esc(set.fall_front_row_start)}" pattern="\\d\\d-\\d\\d" placeholder="08-22"></label>
                 <label class="full">Email a reminder when each season opens<select name="season_emails"><option value="off" ${set.season_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.season_emails === 'on' ? 'selected' : ''}>On: one email per client each season</option></select></label>
+        <h2 class="full">The Front Row and The Update</h2>
+        <p class="full small">The buttons Front Row members and Update clients see in their app. Each shows only when its link is filled in.</p>
+        ${field('front_row_private_hour_url', 'Front Row: book a private hour', 0, 'Your Calendly link for The Front Row: Your Private Hour.')}
+        ${field('front_row_tryon_url', 'Front Row: book a virtual try-on', 0, 'Your Calendly link for The Front Row: Virtual Try-On. It shows a week after you click Ordered.')}
+        ${field('front_row_call_url', 'Front Row call Zoom link', 0, 'The monthly call shows in her app on the second Thursday of every month, 12 to 2pm ET, with this link.')}
+        ${field('front_row_whatsapp_url', 'Front Row WhatsApp group', 0, 'Front Row members see this button in place of Voxer.')}
+        ${field('update_intake_url', 'The Update: book the 30-minute intake call', 0, 'Optional. Leave empty and her app says you will send her a time.')}
+        ${field('update_tryon_url', 'The Update: book a virtual try-on', 0, 'Optional. Leave empty and her app asks her to reach out to set it up.')}
         <h2 class="full">Welcome and anniversary</h2>
         <p class="full small">For her first three weeks, her Home tab opens with a Start here card. One year after The Transformation starts, she sees an anniversary note with The Update and The Style Strategy Hour.</p>
         ${field('start_transformation', 'Start here: The Transformation', 4)}
         ${field('start_evolution', 'Start here: The Evolution', 4)}
+        ${field('start_front_row', 'Start here: The Front Row', 4)}
         <label class="full">Email her on her one-year anniversary<select name="anniversary_emails"><option value="off" ${set.anniversary_emails !== 'on' ? 'selected' : ''}>Off</option><option value="on" ${set.anniversary_emails === 'on' ? 'selected' : ''}>On: one email, a year after her Transformation starts</option></select></label>
         <h2 class="full">Links in her app</h2>
         ${field('library_url', 'Her program library', 0, 'Where she signs in to the Kajabi programs she owns. Her Home tab ends with "Own any of my courses or products? Log in here."')}

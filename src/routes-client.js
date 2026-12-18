@@ -13,6 +13,7 @@ const router = express.Router();
 const voxer = () => process.env.VOXER_URL || 'https://web.voxer.com';
 const { baseUrl } = require('./url');
 const activity = require('./activity');
+const shops = require('./shops');
 const first = (name) => String(name || '').trim().split(/\s+/)[0];
 
 function voxerBtn(label = 'Message me on Voxer', cls = 'btn ghost') {
@@ -31,6 +32,108 @@ async function libraryLine() {
 function hueBtn(client, label = 'Take me to My Closet') {
   const url = client.hue_url || process.env.HUE_URL || '';
   return url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : '';
+}
+
+function whatsappBtn(set, cls = 'btn ghost') {
+  return set.front_row_whatsapp_url ? `<a class="${cls}" href="${esc(set.front_row_whatsapp_url)}" target="_blank" rel="noopener">Open our WhatsApp group</a>` : '';
+}
+// How she reaches Michelle about a time change, by package.
+const reachLine = (c) => (R.kindOf(c) === 'front_row' ? 'message me on WhatsApp' : R.kindOf(c) === 'update' ? 'reply to any of my emails' : 'send me a Voxer');
+
+// ---------- The Front Row and The Update ----------
+const SHOP_TEXT = {
+  front_row: { call: 'private hour', after: "After we talk, I'll shop about 5 pieces for you and style 5 looks around them." },
+  update: { call: 'intake call', after: "After we talk, I'll head out and shop for your season." },
+};
+function shopCard(c, s, set, q) {
+  const program = s.program;
+  const eyebrow = program === 'front_row' ? `Quarter ${s.quarter || (q && q.n)}` : 'The Update';
+  const card = (h2, p, btn = '') => `<section class="card lux nudge shop"><p class="eyebrow">${esc(eyebrow)}</p><h2>${h2}</h2><p>${p}</p>${btn ? `<div class="actions">${btn}</div>` : ''}</section>`;
+  const link = (url, label) => (url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : '');
+  const t = SHOP_TEXT[program];
+  if (s.stage === 'call') {
+    const next = shops.booked(c, (title) => R.isShopCall(program, title));
+    if (next) return card(`Your ${t.call} is booked`, `We meet ${esc(sessionWhen(next.start))}. ${t.after}`);
+    if (program === 'front_row') {
+      return card('Book your private hour', `This quarter runs from ${esc(R.prettyShort(q.from))} to ${esc(R.prettyShort(q.to))}. Pick a time for your private hour with me. ${t.after}`,
+        link(set.front_row_private_hour_url, 'Book my private hour'));
+    }
+    return set.update_intake_url
+      ? card('Book your intake call', `Your Update starts with a 30-minute intake call about the season ahead. ${t.after}`, link(set.update_intake_url, 'Book my intake call'))
+      : card('Your intake call is next', `Your Update starts with a 30-minute intake call about the season ahead. I'll send you a time, and once we're on the calendar, it shows up right here.`);
+  }
+  if (s.stage === 'shopping') {
+    return card("I'm shopping for you", "Your picks will be in your closet soon. I'll email you the moment they're ready, and you'll have 24 hours to choose.");
+  }
+  if (s.stage === 'on_the_way') {
+    return card('Your pieces are on the way', `Your order is in. On ${esc(R.pretty(R.tryOnOpens(s).toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'America/New_York' })))}, a button shows up right here so you can book your virtual try-on, and we'll style everything on you together.`);
+  }
+  if (s.stage === 'tryon') {
+    const next = shops.booked(c, R.isTryOn);
+    if (next) return card('Your try-on is booked', `We meet ${esc(sessionWhen(next.start))}. Have your new pieces nearby, and set up your phone or laptop where I can see you head to toe.`);
+    const url = program === 'front_row' ? set.front_row_tryon_url : set.update_tryon_url;
+    return url
+      ? card('Time for your try-on', "Your pieces should be with you by now. Book your virtual try-on, and we'll put everything on you and style it together. Anything that doesn't work for you, you mail back yourself.", link(url, 'Book my try-on'))
+      : card('Time for your try-on', `Your pieces should be with you by now, so let's set up your virtual try-on. ${reachLine(c)[0].toUpperCase() + reachLine(c).slice(1)} with a few times that work for you.`);
+  }
+  return '';
+}
+// The shop cards on her Home tab: every shop still in progress, plus this Front Row quarter's
+// private hour before it happens. While her picks are out, the countdown card shows instead.
+async function shopsHtml(c, set) {
+  const list = await shops.listFor(c);
+  let html = '';
+  const t = R.today();
+  const q = R.kindOf(c) === 'front_row' && !R.yearEnded(c, t) ? R.currentQuarter(c, t) : null;
+  for (const s of list) {
+    if (s.stage === 'done' || s.stage === 'picks') continue;
+    html += shopCard(c, s, set, s.quarter ? R.frontRowQuarters(c)[s.quarter - 1] : null);
+  }
+  if (q && !list.some((s) => s.program === 'front_row' && s.quarter === q.n)) html += shopCard(c, { program: 'front_row', quarter: q.n, stage: 'call' }, set, q);
+  return html;
+}
+// Her Front Row year: the dates, her four quarters, what is included, and her buttons.
+async function frontRowHtml(c, set) {
+  const t = R.today();
+  const list = await shops.listFor(c);
+  const ended = c.end_date && t > c.end_date;
+  const daysLeft = c.end_date ? Math.max(0, R.daysBetween(t, c.end_date)) : null;
+  const quarters = R.frontRowQuarters(c).map((q) => {
+    const s = list.find((x) => x.program === 'front_row' && x.quarter === q.n);
+    const state = (s && s.stage === 'done') || (ended) ? 'done' : t >= q.from && t <= q.to ? 'booked' : 'ahead';
+    const note = state === 'booked' ? 'This quarter' : `${R.prettyShort(q.from)} to ${R.prettyShort(q.to)}`;
+    return `<li class="${state}"><span class="mark" aria-hidden="true">${state === 'done' ? '&#10003;' : ''}</span><span>Quarter ${q.n}: private hour, shop and try-on<span class="when">${esc(note)}</span>${state === 'done' ? '<span class="sr"> (done)</span>' : ''}</span></li>`;
+  }).join('');
+  let html = `<section class="card lux status"><p class="eyebrow">The Front Row</p><h2>${ended ? 'Your Front Row year is complete' : 'Your Front Row year'}</h2>
+    ${c.start_date ? `<p class="dates">${esc(R.prettyShort(c.start_date))} to ${esc(R.prettyShort(c.end_date))}</p>` : ''}
+    ${!ended && daysLeft !== null ? `<p class="big">${daysLeft} <span>${daysLeft === 1 ? 'day' : 'days'} left in your year</span></p>` : ''}
+    ${quarters ? `<ol class="journey">${quarters}</ol>` : ''}
+    <details class="includes"><summary>Included in your year</summary><ul>${R.FRONT_ROW_INCLUDES.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></details>
+  </section>`;
+  html += `<div class="actions">${hueBtn(c)}${ended ? '' : whatsappBtn(set)}</div>`;
+  return html;
+}
+// The next Front Row call, if it falls inside her year.
+function frontRowCalls(c, set, count) {
+  if (R.kindOf(c) !== 'front_row' || !set.front_row_call_url) return [];
+  const out = [];
+  let d = R.today();
+  while (out.length < count) {
+    const day = R.nextFrontRowCall(d);
+    if (!day || (c.end_date && day > c.end_date)) break;
+    if (!c.start_date || day >= c.start_date) {
+      const [y, m, dd] = day.split('-').map(Number);
+      const start = calendar.zonedToDate(y, m, dd, 12, 0, 'America/New_York');
+      out.push({ start, end: new Date(start.getTime() + 2 * 3600 * 1000), title: 'The Front Row call', link: set.front_row_call_url, frCall: true, day });
+    }
+    d = R.addDays(day, 1);
+  }
+  return out;
+}
+function frontRowCallCard(x) {
+  return `<section class="card lux nudge frcall"><p class="eyebrow">The Front Row call</p><h2>${esc(sessionWhen(x.start).replace(/ at .*/, ''))}</h2>
+    <p>12 to 2pm ET on Zoom. Bring your question, and a photo if it helps me see what you mean. Every woman in the room gets her own ten minutes with me.</p>
+    <div class="actions"><a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Join the Front Row call</a></div></section>`;
 }
 
 function blockMessage(reason, client, item) {
@@ -193,7 +296,14 @@ router.get('/', requireClient, async (req, res, next) => {
     const c = req.member;
     const lvl = R.LEVELS[c.level] || R.LEVELS.transformation;
     let body = await picksHtml(c);
-    if (!lvl.evolution) {
+    const set = await referrals.getSettings();
+    const kind = R.kindOf(c) || 'transformation';
+    if (kind === 'front_row') {
+      body += await frontRowHtml(c, set);
+    } else if (kind === 'update') {
+      body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>The Update</h2><p>Your seasonal refresh with me: a 30-minute intake call, then I shop for you, you choose from your picks, and we finish with a virtual try-on once everything arrives.</p></section>
+        <div class="actions">${hueBtn(c)}</div>`;
+    } else if (!lvl.evolution) {
       body += `<section class="card lux status"><p class="eyebrow">Your package</p><h2>${esc(lvl.title)}</h2>${await journeyHtml(c)}</section>
         <div class="actions">${hueBtn(c)}${R.voxerOpen(c, R.today()) ? voxerBtn() : ''}</div>${voxerLine(c)}`;
     } else {
@@ -211,10 +321,10 @@ router.get('/', requireClient, async (req, res, next) => {
       </section>`;
       body += `<div class="actions">${hueBtn(c)}${R.voxerOpen(c, t) ? voxerBtn() : ''}</div>`;
     }
-    const set = await referrals.getSettings();
+    body += await shopsHtml(c, set);
     const t = R.today();
     if (R.startHereDue(c, t)) {
-      const text = lvl.evolution ? set.start_evolution : set.start_transformation;
+      const text = { evolution: set.start_evolution, front_row: set.start_front_row, transformation: set.start_transformation }[kind] || '';
       if (text) body += `<section class="card lux welcome"><p class="eyebrow">Start here</p><h2>Welcome, ${esc(first(c.name))}</h2><p>${esc(text)}</p></section>`;
     }
     body += await newDocsHtml(c);
@@ -223,7 +333,9 @@ router.get('/', requireClient, async (req, res, next) => {
     body += await afterOfferHtml(c);
     body += await seasonalHtml(c);
     body += await anniversaryHtml(c);
-    body += sessionsHtml(c, 1);
+    const calls = frontRowCalls(c, set, 1);
+    if (calls.length && R.daysBetween(t, calls[0].day) <= 10) body += frontRowCallCard(calls[0]);
+    body += await sessionsHtml(c, 1);
     body += await reviewHtml(c);
     body += homeScreenHtml();
     body += await libraryLine();
@@ -233,7 +345,7 @@ router.get('/', requireClient, async (req, res, next) => {
 
 router.get('/sessions', requireClient, async (req, res, next) => {
   try {
-    await clientPage(req, res, '/sessions', 'Your sessions', sessionsHtml(req.member) || '<p class="small center">Your sessions will show up here soon.</p>');
+    await clientPage(req, res, '/sessions', 'Your sessions', (await sessionsHtml(req.member)) || '<p class="small center">Your sessions will show up here soon.</p>');
   } catch (err) { next(err); }
 });
 
@@ -404,7 +516,7 @@ async function picksHtml(c) {
   return rows.map((r) => {
     const end = R.picksDeadline(r.picks_ready_at);
     const label = R.requestLabel(r);
-    const what = label === 'The Update' ? 'Update' : label.toLowerCase();
+    const what = R.picksWord(label);
     const open = end > new Date();
     const tz = process.env.APP_TIMEZONE || 'America/New_York';
     const by = end.toLocaleString('en-US', { timeZone: tz, weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -655,8 +767,9 @@ async function seasonalHtml(c) {
       <p>${Season} is the window for your seasonal shop, and it runs until ${esc(R.prettyShort(n.end))}. Send me a Voxer with what is coming up for you this season, and we will set a date.</p>
       <div class="actions">${voxerBtn('Plan my ' + n.season + ' shop', 'btn')}</div></section>`;
   }
-  return `<section class="card lux nudge"><p class="eyebrow">For Transformation graduates</p><h2>The Update is open for ${Season}</h2>
-    <p>The Update is my seasonal refresh, and I'm booking ${n.season} spots for my Transformation graduates until ${esc(R.prettyShort(n.end))}. If you would like one this season, grab your spot.</p>
+  const grads = R.kindOf(c) === 'transformation';
+  return `<section class="card lux nudge"><p class="eyebrow">${grads ? 'For Transformation graduates' : 'Seasonal shops'}</p><h2>The Update is open for ${Season}</h2>
+    <p>The Update is my seasonal refresh, and I'm booking ${n.season} spots${grads ? ' for my Transformation graduates' : ''} until ${esc(R.prettyShort(n.end))}. If you would like one this season, grab your spot.</p>
     <div class="actions"><a class="btn" href="${esc(set.seasonal_shop_url)}" target="_blank" rel="noopener">Book The Update</a></div></section>`;
 }
 
@@ -682,9 +795,14 @@ async function referralHtml(req, c) {
 }
 
 // ---------- sessions from Michelle's Google Calendar ----------
-function sessionsHtml(c, limit) {
-  if (!calendar.calendarStatus().connected) return '';
-  const all = calendar.sessionsFor(c.email);
+async function sessionsHtml(c, limit) {
+  const set = await referrals.getSettings();
+  // On the Sessions tab, Front Row members also see their next three monthly calls.
+  const calls = limit ? [] : frontRowCalls(c, set, 3);
+  if (!calendar.calendarStatus().connected && !calls.length) return '';
+  const mine = calendar.calendarStatus().connected ? calendar.sessionsFor(c.email) : [];
+  const all = [...mine, ...calls.filter((x) => !mine.some((m) => /front row call/i.test(m.title) && m.start.toDateString() === x.start.toDateString()))]
+    .sort((a, b) => a.start - b.start);
   if (limit && !all.length) return '';
   const list = limit ? all.slice(0, limit) : all;
   let html = sec(limit ? 'Coming up' : 'Your sessions');
@@ -698,10 +816,10 @@ function sessionsHtml(c, limit) {
     <p class="dates">${esc(sessionWhen(x.start))}</p>
     ${sessionHow(x) ? `<p class="how">${esc(sessionHow(x))}</p>` : ''}
     ${x.inPerson ? `<p class="small">Where: ${esc(x.place)}</p>` : ''}
-    ${x.link ? `<p><a class="btn sm" href="${esc(x.link)}" target="_blank" rel="noopener">Join the session</a></p>` : ''}
-    <p class="small">${isWardrobe(x.title)
+    ${x.link ? `<p><a class="btn sm" href="${esc(x.link)}" target="_blank" rel="noopener">${x.frCall ? 'Join the Front Row call' : 'Join the session'}</a></p>` : ''}
+    <p class="small">${x.frCall ? 'Bring your question, and a photo if it helps me see what you mean. Every woman in the room gets her own ten minutes with me.' : isWardrobe(x.title)
       ? 'Your wardrobe appointment is timed around your return windows, so it stays on the date we set together. If something urgent comes up, send me a Voxer and we will figure it out.'
-      : 'If you need a different time, send me a Voxer and I will find another spot for you.'}</p>
+      : `If you need a different time, ${reachLine(c)} and I will find another spot for you.`}</p>
   </div>`).join('');
   if (limit && all.length > limit) html += `<p class="center"><a class="btn ghost sm" href="/sessions">See all your sessions</a></p>`;
   return html;

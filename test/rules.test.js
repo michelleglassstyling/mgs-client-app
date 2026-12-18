@@ -222,10 +222,44 @@ test('priority booking opens early for Evolution and Front Row', () => {
   assert.strictEqual(R.openSeason('2027-02-20', { ...win, priority_on: 'off' }, ['evolution']), null, 'switched off');
   const evo = { level: 'evolution_sd', start_date: '2026-06-01', end_date: '2027-06-01', payment_status: 'active' };
   assert.deepStrictEqual(R.priorityTiers(evo, '2027-02-20'), ['evolution']);
-  assert.deepStrictEqual(R.priorityTiers({ level: 'transformation', front_row: true }, '2027-02-20'), ['front_row']);
+  assert.deepStrictEqual(R.priorityTiers({ level: 'front_row', start_date: '2027-01-10', end_date: '2028-01-10' }, '2027-02-20'), ['front_row']);
+  assert.deepStrictEqual(R.priorityTiers({ level: 'front_row', start_date: '2025-01-10', end_date: '2026-01-10' }, '2027-02-20'), [], 'year over');
   assert.deepStrictEqual(R.priorityTiers({ level: 'transformation' }, '2027-02-20'), []);
   const n = R.seasonalNudge(evo, 0, 2, '2027-02-20', win);
   assert.strictEqual(n.kind, 'evolution'); assert.strictEqual(n.priority, true);
-  const fr = R.seasonalNudge({ level: 'transformation', start_date: '2027-01-10', front_row: true }, 0, 0, '2027-02-23', win);
+  const fr = R.seasonalNudge({ level: 'front_row', start_date: '2027-01-10', end_date: '2028-01-10' }, 0, 0, '2027-02-23', win);
   assert.strictEqual(fr.kind, 'graduate'); assert.strictEqual(fr.priority, true);
+});
+
+test('Front Row quarters, calls and package rules', () => {
+  const c = { level: 'front_row', start_date: '2026-12-18', end_date: '2027-12-18' };
+  const q = R.frontRowQuarters(c);
+  assert.deepStrictEqual(q.map((x) => [x.from, x.to]), [['2026-12-18', '2027-03-17'], ['2027-03-18', '2027-06-17'], ['2027-06-18', '2027-09-17'], ['2027-09-18', '2027-12-17']]);
+  assert.strictEqual(R.currentQuarter(c, '2027-04-01').n, 2);
+  assert.strictEqual(R.secondThursday(2027, 1), '2027-01-14');
+  assert.strictEqual(R.nextFrontRowCall('2026-12-18'), '2027-01-14', 'December call already passed');
+  assert.strictEqual(R.nextFrontRowCall('2027-01-14'), '2027-01-14');
+  assert.strictEqual(R.voxerOpen(c, '2027-01-01'), false, 'WhatsApp instead');
+  assert.strictEqual(R.yearEnded(c, '2027-12-19'), true);
+  assert.strictEqual(R.isGraduate(c, '2027-06-01'), false);
+  assert.strictEqual(R.anniversaryDue(c, '2027-12-20'), false);
+  assert.deepStrictEqual(R.nextSteps(c, '2027-06-01'), { renew: false, evolution: false, more: false });
+  assert.strictEqual(R.voxerOpen({ level: 'update' }, '2027-01-01'), false);
+});
+
+test('shop stages from call to try-on', () => {
+  const now = new Date('2027-03-10T12:00:00Z');
+  assert.strictEqual(R.shopStage({}, now), 'call');
+  assert.strictEqual(R.shopStage({ call_done_on: '2027-03-01' }, now), 'shopping');
+  assert.strictEqual(R.shopStage({ call_done_on: '2027-03-01', request_id: 4 }, now), 'picks');
+  assert.strictEqual(R.shopStage({ call_done_on: '2027-03-01', request_id: 4, ordered_at: '2027-03-05T12:00:00Z' }, now), 'on_the_way');
+  assert.strictEqual(R.shopStage({ call_done_on: '2027-03-01', request_id: 4, ordered_at: '2027-03-02T12:00:00Z' }, now), 'tryon');
+  assert.strictEqual(R.shopStage({ call_done_on: '2027-03-01', request_id: 4, ordered_at: '2027-03-02T12:00:00Z', tryon_done_on: '2027-03-09' }, now), 'done');
+  assert.ok(R.isShopCall('front_row', 'The Front Row: Your Private Hour'));
+  assert.ok(!R.isShopCall('update', 'The Update try-on'));
+  assert.ok(R.isShopCall('update', 'The Update intake call'));
+  assert.ok(R.isTryOn('The Front Row: Virtual Try-On'));
+  assert.strictEqual(R.picksWord('Front Row'), 'Front Row');
+  assert.strictEqual(R.picksWord('The Update'), 'Update');
+  assert.strictEqual(R.picksWord('Seasonal shop'), 'seasonal shop');
 });
