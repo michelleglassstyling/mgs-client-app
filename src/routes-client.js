@@ -495,8 +495,8 @@ async function nextStepsHtml(c) {
   }
   let bottom = '';
   if (steps.more) {
-    const { rows: all } = await db.q("SELECT * FROM offers WHERE active AND COALESCE(url,'') <> '' ORDER BY position, id");
-    const rows = R.orderOffers(all, R.afterServiceOrder(c, R.today()));
+    // The order Michelle numbers them in Settings.
+    const { rows } = await db.q("SELECT * FROM offers WHERE active AND COALESCE(url,'') <> '' ORDER BY position, id");
     if (rows.length) {
       bottom = sec('More ways to work with me') + rows.map((o) => `<div class="card offer"><h3>${esc(o.name)}</h3>${o.description ? `<p>${esc(o.description)}</p>` : ''}
         <p><a class="btn ghost sm" href="/offer/${o.id}" target="_blank" rel="noopener">Learn more about ${esc(o.name)}</a></p></div>`).join('');

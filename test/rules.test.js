@@ -172,20 +172,10 @@ test('a finished Transformation shows every step done, even with no old events o
   assert.ok(R.transformationJourney([], [], false, false).every((x) => x.state === 'ahead'));
 });
 
-test('about 30 days after her service ends, the after-service offers lead Work With Me', () => {
-  const offers = ['The Update', 'Glam', 'The Outfit Refresh', 'The Style Strategy Hour', 'The Front Row', 'The Style Lab', 'The Style Expansion', 'Elevae Activated'].map((name) => ({ name }));
-  const names = (list) => list.map((o) => o.name);
-  assert.deepStrictEqual(names(R.orderOffers(offers, true)), ['The Front Row', 'Elevae Activated', 'The Style Lab', 'The Update', 'The Style Expansion', 'The Outfit Refresh', 'The Style Strategy Hour', 'Glam']);
-  assert.deepStrictEqual(names(R.orderOffers(offers, false)), names(offers));
-  const past = { level: 'transformation', start_date: '2025-03-01' };
-  assert.strictEqual(R.afterServiceOrder(past, '2026-12-16'), true, 'past client');
+test('when her service ends', () => {
   const tr = { level: 'transformation', start_date: '2027-01-01', wardrobe_on: '2027-02-10', bible_on: '2027-02-20' };
   assert.strictEqual(R.serviceEndedOn(tr), '2027-03-06', 'Voxer closes two weeks after the Style Bible');
-  assert.strictEqual(R.afterServiceOrder(tr, '2027-04-04'), false);
-  assert.strictEqual(R.afterServiceOrder(tr, '2027-04-05'), true);
-  const evo = { level: 'evolution_grad', start_date: '2026-01-01', end_date: '2026-12-31' };
-  assert.strictEqual(R.afterServiceOrder(evo, '2027-01-29'), false);
-  assert.strictEqual(R.afterServiceOrder(evo, '2027-01-30'), true);
+  assert.strictEqual(R.serviceEndedOn({ level: 'evolution_grad', start_date: '2026-01-01', end_date: '2026-12-31' }), '2026-12-31');
 });
 
 test('an end date on a Transformation client marks her finished once it passes', () => {
@@ -194,8 +184,6 @@ test('an end date on a Transformation client marks her finished once it passes',
   assert.strictEqual(R.isGraduate(megan, '2026-11-01'), true);
   assert.strictEqual(R.nextSteps(megan, '2026-12-16').more, true, 'Work With Me shows');
   assert.strictEqual(R.voxerOpen(megan, '2026-11-01'), false, 'Voxer closes at her end date');
-  assert.strictEqual(R.afterServiceOrder(megan, '2026-11-29'), false);
-  assert.strictEqual(R.afterServiceOrder(megan, '2026-11-30'), true, 'about 30 days after her end date');
   assert.strictEqual(R.isGraduate({ level: 'transformation', start_date: '2026-10-01' }, '2026-12-16'), false, 'no end date: waits for her wardrobe day');
 });
 

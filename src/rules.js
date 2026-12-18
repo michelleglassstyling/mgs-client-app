@@ -501,19 +501,8 @@ function serviceEndedOn(client) {
   if (!lvl) return null;
   return lvl.kind === 'transformation' ? voxerUntil(client) : client.end_date || null;
 }
-// About 30 days after her service ends (and for past clients), these offers go to the top of
-// Work With Me, in this order. Everything else follows in the order set in Settings.
+// About 30 days after her service ends, her finished-package cards step aside.
 const AFTER_SERVICE_DAYS = 30;
-const AFTER_SERVICE_OFFERS = ['front row', 'elevae activated', 'style lab', 'the update', 'style expansion', 'outfit refresh', 'style strategy hour'];
-function afterServiceOrder(client, onDate) {
-  const ended = serviceEndedOn(client);
-  return Boolean(ended) && onDate >= addDays(ended, AFTER_SERVICE_DAYS);
-}
-function orderOffers(offers, prioritize) {
-  if (!prioritize) return offers;
-  const rank = (o) => { const n = String(o.name || '').toLowerCase(); const i = AFTER_SERVICE_OFFERS.findIndex((k) => n.includes(k)); return i < 0 ? AFTER_SERVICE_OFFERS.length : i; };
-  return offers.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o);
-}
 
 // ---------- Front Row quarters, shops and calls ----------
 // Her year has four quarters, each starting on the same day of the month as her start date.
@@ -575,7 +564,7 @@ module.exports = {
   kindOf, isYearLong, FRONT_ROW_INCLUDES, frontRowQuarters, currentQuarter, secondThursday, nextFrontRowCall, frontRowCallDates, parseCallChanges,
   SHOP_CALL, isShopCall, isTryOn, TRYON_AFTER_DAYS, shopStage, tryOnOpens, picksWord,
   yearEnded,
-  serviceEndedOn, AFTER_SERVICE_DAYS, AFTER_SERVICE_OFFERS, afterServiceOrder, orderOffers,
+  serviceEndedOn, AFTER_SERVICE_DAYS,
   CALENDAR_ITEMS, calendarItem, calendarUsage, reviewDue, isGraduate,
   JOURNEY, transformationJourney, startHereDue, anniversaryDue,
   kajabiPackage, kajabiPlan,
